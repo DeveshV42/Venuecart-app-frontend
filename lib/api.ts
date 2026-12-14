@@ -1,8 +1,11 @@
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { Platform } from "react-native";
+import { fetch as expoFetch } from "expo/fetch";
 
 const API_URL =
-  process.env.EXPO_PUBLIC_API_URL || "http://localhost:5000/api";
+  process.env.EXPO_PUBLIC_API_URL ||
+  "http://localhost:5000/api";
 
 export async function apiRequest(
   endpoint: string,
@@ -14,39 +17,57 @@ export async function apiRequest(
     typeof FormData !== "undefined" &&
     options.body instanceof FormData;
 
-  let requestBody = options.body;
+  const headers: Record<string, string> = {
+    ...(options.headers as Record<string, string> || {}),
+  };
 
-  // Convert JavaScript objects into JSON strings
-  if (
-    options.body &&
-    typeof options.body === "object" &&
-    !isFormData &&
-    !(options.body instanceof Blob)
-  ) {
-    requestBody = JSON.stringify(options.body);
+  if (isFormData) {
+    delete headers["Content-Type"];
+    delete headers["content-type"];
+  } else {
+    headers["Content-Type"] = "application/json";
   }
 
-  const response = await fetch(`${API_URL}${endpoint}`, {
-    ...options,
-    body: requestBody,
-    headers: {
-      ...(isFormData
-        ? {}
-        : { "Content-Type": "application/json" }),
-      ...(token
-        ? { Authorization: `Bearer ${token}` }
-        : {}),
-      ...options.headers,
-    },
-  });
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  let requestBody = options.body;
+
+  // Convert JavaScript objects into JSON strings.
+  if (
+    requestBody &&
+    !isFormData &&
+    typeof requestBody !== "string"
+  ) {
+    requestBody = JSON.stringify(requestBody);
+  }
+
+  const fetchFunction =
+    Platform.OS === "web" ? fetch : expoFetch;
+
+  const response = await fetchFunction(
+    `${API_URL}${endpoint}`,
+    {
+      ...options,
+      headers,
+      body: requestBody,
+    }
+  );
 
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
+    console.log("API ERROR:", {
+      endpoint,
+      status: response.status,
+      response: data,
+    });
+
     throw new Error(
       data.message ||
       data.error ||
-      `Request failed with status ${response.status}`
+      `Request failed: ${response.status}`
     );
   }
 

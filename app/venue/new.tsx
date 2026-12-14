@@ -1,3 +1,4 @@
+
 import React, { useState } from "react";
 import {
   View,
@@ -15,6 +16,7 @@ import {
 } from "react-native";
 
 import * as ImagePicker from "expo-image-picker";
+import { File as ExpoFile } from "expo-file-system";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { apiRequest } from "../../lib/api";
@@ -22,11 +24,9 @@ import { apiRequest } from "../../lib/api";
 const PURPLE = "#6D42C1";
 const DARK = "#211638";
 const MUTED = "#81798D";
-const BORDER = "#EEEAF4";
 const MAX_IMAGES = 6;
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
 
-// Replace this URL with a locally bundled image if you prefer offline artwork.
 const HERO_IMAGE =
   "https://images.unsplash.com/photo-1519167758481-83f550bb49b3?auto=format&fit=crop&w=1400&q=85";
 
@@ -42,18 +42,24 @@ export default function NewVenueScreen() {
   const [selectedImages, setSelectedImages] = useState<VenueImage[]>([]);
   const [loading, setLoading] = useState(false);
 
+  // PICK IMAGES
   const pickImages = async () => {
     try {
       const remaining = MAX_IMAGES - selectedImages.length;
 
       if (remaining <= 0) {
-        Alert.alert("Photo limit reached", `You can add up to ${MAX_IMAGES} photos.`);
+        Alert.alert("Photo limit", "Maximum 6 photos allowed.");
         return;
       }
 
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      const permission =
+        await ImagePicker.requestMediaLibraryPermissionsAsync();
+
       if (!permission.granted) {
-        Alert.alert("Permission required", "Please allow gallery access to select venue photos.");
+        Alert.alert(
+          "Permission required",
+          "Please allow gallery access."
+        );
         return;
       }
 
@@ -69,100 +75,173 @@ export default function NewVenueScreen() {
       const validAssets = result.assets.filter((asset) => {
         const validType =
           !asset.mimeType ||
-          ["image/jpeg", "image/png", "image/webp"].includes(asset.mimeType);
-        const validSize = asset.fileSize === undefined || asset.fileSize <= MAX_FILE_SIZE;
+          ["image/jpeg", "image/png", "image/webp"].includes(
+            asset.mimeType
+          );
+
+        const validSize =
+          asset.fileSize === undefined ||
+          asset.fileSize <= MAX_FILE_SIZE;
+
         return validType && validSize;
       });
 
       if (validAssets.length !== result.assets.length) {
         Alert.alert(
-          "Some photos were skipped",
-          "Use JPEG, PNG or WebP images up to 5 MB each."
+          "Some photos skipped",
+          "Use JPEG, PNG or WebP images up to 5 MB."
         );
       }
 
-      setSelectedImages((previous) => [...previous, ...validAssets].slice(0, MAX_IMAGES));
+      setSelectedImages((previous) =>
+        [...previous, ...validAssets].slice(0, MAX_IMAGES)
+      );
     } catch (error: any) {
-      Alert.alert("Unable to select photos", error?.message || "Please try again.");
+      Alert.alert(
+        "Image selection failed",
+        error?.message || "Please try again."
+      );
     }
   };
 
   const removeImage = (index: number) => {
-    setSelectedImages((previous) => previous.filter((_, i) => i !== index));
+    setSelectedImages((previous) =>
+      previous.filter((_, i) => i !== index)
+    );
   };
 
-  const uploadImages = async (): Promise<string[]> => {
-    if (!selectedImages.length) return [];
+  // CREATE REACT NATIVE UPLOAD PART
+  const createImagePart = (image: VenueImage, index: number) => {
+    const mimeType = image.mimeType || "image/jpeg";
 
-    const formData = new FormData();
+    const extension =
+      mimeType === "image/png"
+        ? "png"
+        : mimeType === "image/webp"
+        ? "webp"
+        : "jpg";
 
-    for (let index = 0; index < selectedImages.length; index++) {
-      const image = selectedImages[index];
-      const extension =
-        image.mimeType === "image/png"
-          ? "png"
-          : image.mimeType === "image/webp"
-          ? "webp"
-          : "jpg";
-      const fileName = image.fileName || `venue-image-${index + 1}.${extension}`;
-      const mimeType = image.mimeType || "image/jpeg";
+    const fileName =
+      image.fileName || `venue-${Date.now()}-${index}.${extension}`;
 
-      if (Platform.OS === "web") {
-        let file = image.file;
+    if (!image.uri) {
+      throw new Error(`Image ${index + 1} has no URI.`);
+    }
 
-        if (!file) {
-          const response = await fetch(image.uri);
-          if (!response.ok) throw new Error("Unable to read the selected image.");
-          const blob = await response.blob();
-          file = new File([blob], fileName, { type: mimeType });
-        }
-
-        formData.append("images", file, fileName);
-      } else {
-        formData.append(
-          "images",
-          { uri: image.uri, name: fileName, type: mimeType } as any
-        );
+    if (Platform.OS === "web") {
+      if (!image.file) {
+        throw new Error("Unable to access selected browser image.");
       }
+
+      return {
+        webFile: image.file,
+        fileName,
+      };
     }
 
-    const result: any = await apiRequest("/venues/upload", {
-      method: "POST",
-      body: formData,
-    });
+    // Verify the local image URI using Expo FileSystem.
+    const localFile = new ExpoFile(image.uri);
 
-    if (!Array.isArray(result.images)) {
-      throw new Error("The server did not return uploaded image URLs.");
+    if (!localFile.exists) {
+      throw new Error(
+        `Selected image ${index + 1} is not accessible. Please select it again.`
+      );
     }
 
-    return result.images;
+    return {
+      uri: localFile.uri,
+      name: fileName,
+      type: mimeType,
+    };
   };
 
+  // UPLOAD IMAGES
+ 
+const uploadImages = async (): Promise<string[]> => {
+  if (selectedImages.length === 0) return [];
+
+  const formData = new FormData();
+
+  for (let index = 0; index < selectedImages.length; index++) {
+    const image = selectedImages[index];
+
+    if (Platform.OS === "web") {
+      if (!image.file) {
+        throw new Error(`Image ${index + 1} file is missing.`);
+      }
+
+      formData.append(
+        "images",
+        image.file,
+        image.fileName || `venue-${index}.jpg`
+      );
+    } else {
+      const file = new ExpoFile(image.uri);
+
+      if (!file.exists) {
+        throw new Error(`Image ${index + 1} not found.`);
+      }
+
+      formData.append("images", file as any);
+    }
+  }
+
+  const result: any = await apiRequest("/venues/upload", {
+    method: "POST",
+    body: formData,
+  });
+
+  if (!Array.isArray(result.images)) {
+    throw new Error("Server did not return image URLs.");
+  }
+
+  return result.images;
+};
+
+
+  // SUBMIT VENUE
   const saveVenue = async () => {
     if (loading) return;
 
     if (!name.trim() || !city.trim() || !address.trim()) {
-      Alert.alert("Required information", "Please enter venue name, city and full address.");
+      Alert.alert(
+        "Required information",
+        "Enter venue name, city and full address."
+      );
       return;
     }
 
     const priceValue = Number(price);
     const capacityValue = Number(capacity);
 
-    if (price.trim() === "" || !Number.isFinite(priceValue) || priceValue < 0) {
-      Alert.alert("Check starting price", "Please enter a valid price per event.");
+    if (
+      price.trim() === "" ||
+      !Number.isFinite(priceValue) ||
+      priceValue < 0
+    ) {
+      Alert.alert("Invalid price", "Enter a valid starting price.");
       return;
     }
 
-    if (capacity.trim() === "" || !Number.isInteger(capacityValue) || capacityValue < 1) {
-      Alert.alert("Check guest capacity", "Please enter a valid whole number of guests.");
+    if (
+      capacity.trim() === "" ||
+      !Number.isInteger(capacityValue) ||
+      capacityValue < 1
+    ) {
+      Alert.alert(
+        "Invalid capacity",
+        "Enter a valid whole number of guests."
+      );
       return;
     }
 
     try {
       setLoading(true);
+
+      // Upload photos first.
       const imageUrls = await uploadImages();
 
+      // Then save venue details.
       const result = await apiRequest("/venues", {
         method: "POST",
         body: JSON.stringify({
@@ -180,21 +259,30 @@ export default function NewVenueScreen() {
 
       Alert.alert(
         "Venue submitted successfully",
-        "Your listing has been sent for admin review. It will appear publicly after approval.",
-        [{ text: "Continue", onPress: () => router.replace("/(tabs)") }]
+        "Your venue has been sent for admin review.",
+        [
+          {
+            text: "Continue",
+            onPress: () => router.replace("/(tabs)"),
+          },
+        ]
       );
     } catch (error: any) {
       console.error("VENUE SUBMISSION ERROR:", error);
-      Alert.alert("Submission failed", error?.message || "Unable to submit your venue. Please try again.");
+
+      Alert.alert(
+        "Submission failed",
+        error?.message || "Unable to submit venue."
+      );
     } finally {
       setLoading(false);
     }
   };
 
-  const renderFieldLabel = (label: string, required = false) => (
+  const renderLabel = (label: string, required = false) => (
     <Text style={styles.label}>
       {label}
-      {required ? <Text style={styles.required}> *</Text> : null}
+      {required ? <Text style={{ color: "#D94D64" }}> *</Text> : null}
     </Text>
   );
 
@@ -204,317 +292,207 @@ export default function NewVenueScreen() {
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       <ScrollView
-        style={styles.container}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        {/* Large visual hero */}
         <ImageBackground
           source={{ uri: HERO_IMAGE }}
           style={styles.hero}
           imageStyle={styles.heroImage}
         >
           <View style={styles.heroShade} />
-          <View style={styles.heroTopRow}>
+
+          <View style={styles.heroTop}>
             <View style={styles.aiBadge}>
               <Ionicons name="sparkles" size={14} color="#FFFFFF" />
-              <Text style={styles.aiBadgeText}>SMART VENUE SHOWCASE</Text>
+              <Text style={styles.aiText}>SMART VENUE SHOWCASE</Text>
             </View>
-            <View style={styles.heroIcon}>
-              <Ionicons name="business" size={21} color="#FFFFFF" />
-            </View>
+            <Ionicons name="business" size={25} color="#FFFFFF" />
           </View>
 
-          <View style={styles.heroContent}>
-            <Text style={styles.heroEyebrow}>WELCOME TO VENUECART</Text>
-            <Text style={styles.heroTitle}>Make your venue{ "\n" }stand out.</Text>
-            <Text style={styles.heroDescription}>
-              Create a beautiful listing, highlight your facilities and connect with more event hosts.
+          <View>
+            <Text style={styles.eyebrow}>WELCOME TO VENUECART</Text>
+            <Text style={styles.heroTitle}>
+              Make your venue{"\n"}stand out.
             </Text>
-            <View style={styles.heroFeatureRow}>
-              <View style={styles.heroFeature}>
-                <Ionicons name="images-outline" size={14} color="#FFFFFF" />
-                <Text style={styles.heroFeatureText}>Photo gallery</Text>
-              </View>
-              <View style={styles.heroFeature}>
-                <Ionicons name="people-outline" size={14} color="#FFFFFF" />
-                <Text style={styles.heroFeatureText}>Guest capacity</Text>
-              </View>
-              <View style={styles.heroFeature}>
-                <Ionicons name="shield-checkmark-outline" size={14} color="#FFFFFF" />
-                <Text style={styles.heroFeatureText}>Admin reviewed</Text>
-              </View>
-            </View>
+            <Text style={styles.heroDescription}>
+              Create a beautiful listing and connect with more event hosts.
+            </Text>
           </View>
         </ImageBackground>
 
-        <View style={styles.introRow}>
-          <View style={styles.introIcon}>
-            <Ionicons name="sparkles" size={20} color={PURPLE} />
-          </View>
-          <View style={styles.introCopy}>
-            <Text style={styles.heading}>List your venue</Text>
-            <Text style={styles.subtitle}>
-              Add accurate details and high-quality photos to help customers choose your space.
-            </Text>
-          </View>
-        </View>
+        <Text style={styles.heading}>List your venue</Text>
+        <Text style={styles.subtitle}>
+          Add accurate details and quality photos.
+        </Text>
 
-        {/* Progress / quality guidance */}
-        <View style={styles.tipCard}>
-          <View style={styles.tipIcon}>
-            <Ionicons name="bulb-outline" size={19} color="#A66A12" />
-          </View>
-          <View style={styles.tipCopy}>
-            <Text style={styles.tipTitle}>Create a great first impression</Text>
-            <Text style={styles.tipText}>
-              Use a clear venue name, complete address, transparent pricing and bright photos.
-            </Text>
-          </View>
-        </View>
+        {/* VENUE INFORMATION */}
+        <View style={styles.card}>
+          <Text style={styles.sectionTitle}>01. Venue information</Text>
 
-        {/* Venue information */}
-        <View style={styles.formCard}>
-          <View style={styles.sectionTop}>
-            <View style={styles.sectionIcon}>
-              <Ionicons name="business-outline" size={19} color={PURPLE} />
-            </View>
-            <View style={styles.sectionCopy}>
-              <Text style={styles.sectionHeading}>Venue information</Text>
-              <Text style={styles.sectionSubheading}>Tell customers about your property</Text>
-            </View>
-            <Text style={styles.stepText}>01 / 03</Text>
-          </View>
-
-          {renderFieldLabel("Venue name", true)}
-          <View style={styles.inputWrap}>
-            <Ionicons name="storefront-outline" size={18} color="#9A91A8" />
-            <TextInput
-              style={styles.input}
-              placeholder="e.g. The Grand Palace"
-              placeholderTextColor="#AAA3B3"
-              value={name}
-              onChangeText={setName}
-              editable={!loading}
-              returnKeyType="next"
-            />
-          </View>
-
-          {renderFieldLabel("City", true)}
-          <View style={styles.inputWrap}>
-            <Ionicons name="location-outline" size={18} color="#9A91A8" />
-            <TextInput
-              style={styles.input}
-              placeholder="Enter city"
-              placeholderTextColor="#AAA3B3"
-              value={city}
-              onChangeText={setCity}
-              editable={!loading}
-              returnKeyType="next"
-            />
-          </View>
-
-          {renderFieldLabel("Complete address", true)}
-          <View style={[styles.inputWrap, styles.addressWrap]}>
-            <Ionicons name="map-outline" size={18} color="#9A91A8" style={styles.addressIcon} />
-            <TextInput
-              style={[styles.input, styles.addressInput]}
-              placeholder="Street, area, landmark and PIN code"
-              placeholderTextColor="#AAA3B3"
-              value={address}
-              onChangeText={setAddress}
-              editable={!loading}
-              multiline
-            />
-          </View>
-
-          {renderFieldLabel("About your venue")}
+          {renderLabel("Venue name", true)}
           <TextInput
-            style={[styles.textArea, styles.descriptionArea]}
-            placeholder="Describe your venue, event spaces, decoration, parking, catering and special facilities..."
-            placeholderTextColor="#AAA3B3"
-            multiline
-            textAlignVertical="top"
-            value={description}
-            onChangeText={setDescription}
+            style={styles.input}
+            placeholder="e.g. The Grand Palace"
+            value={name}
+            onChangeText={setName}
             editable={!loading}
           />
-          <Text style={styles.helperText}>A detailed description helps customers understand what makes your venue special.</Text>
+
+          {renderLabel("City", true)}
+          <TextInput
+            style={styles.input}
+            placeholder="Enter city"
+            value={city}
+            onChangeText={setCity}
+            editable={!loading}
+          />
+
+          {renderLabel("Complete address", true)}
+          <TextInput
+            style={[styles.input, styles.multiline]}
+            placeholder="Street, area, landmark and PIN code"
+            value={address}
+            onChangeText={setAddress}
+            multiline
+            editable={!loading}
+          />
+
+          {renderLabel("About your venue")}
+          <TextInput
+            style={[styles.input, styles.description]}
+            placeholder="Describe your venue, decoration, parking, catering and facilities..."
+            value={description}
+            onChangeText={setDescription}
+            multiline
+            textAlignVertical="top"
+            editable={!loading}
+          />
         </View>
 
-        {/* Pricing and capacity */}
-        <View style={styles.formCard}>
-          <View style={styles.sectionTop}>
-            <View style={styles.sectionIcon}>
-              <Ionicons name="pricetag-outline" size={19} color={PURPLE} />
-            </View>
-            <View style={styles.sectionCopy}>
-              <Text style={styles.sectionHeading}>Pricing & capacity</Text>
-              <Text style={styles.sectionSubheading}>Set clear expectations for customers</Text>
-            </View>
-            <Text style={styles.stepText}>02 / 03</Text>
-          </View>
+        {/* PRICE AND CAPACITY */}
+        <View style={styles.card}>
+          <Text style={styles.sectionTitle}>02. Pricing & capacity</Text>
 
-          <View style={styles.twoColumn}>
-            <View style={styles.halfField}>
-              {renderFieldLabel("Starting price", true)}
-              <View style={styles.inputWrap}>
-                <Text style={styles.rupee}>₹</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="25000"
-                  placeholderTextColor="#AAA3B3"
-                  keyboardType="numeric"
-                  value={price}
-                  onChangeText={setPrice}
-                  editable={!loading}
-                />
-              </View>
-              <Text style={styles.helperText}>Per event</Text>
-            </View>
+          {renderLabel("Starting price (₹)", true)}
+          <TextInput
+            style={styles.input}
+            placeholder="25000"
+            keyboardType="numeric"
+            value={price}
+            onChangeText={setPrice}
+            editable={!loading}
+          />
 
-            <View style={styles.halfField}>
-              {renderFieldLabel("Guest capacity", true)}
-              <View style={styles.inputWrap}>
-                <Ionicons name="people-outline" size={17} color="#9A91A8" />
-                <TextInput
-                  style={styles.input}
-                  placeholder="500"
-                  placeholderTextColor="#AAA3B3"
-                  keyboardType="number-pad"
-                  value={capacity}
-                  onChangeText={setCapacity}
-                  editable={!loading}
-                />
-              </View>
-              <Text style={styles.helperText}>Maximum guests</Text>
-            </View>
-          </View>
-
-          <View style={styles.priceNote}>
-            <Ionicons name="information-circle-outline" size={17} color={PURPLE} />
-            <Text style={styles.priceNoteText}>
-              Enter your starting event price. You can explain package inclusions in the description.
-            </Text>
-          </View>
+          {renderLabel("Guest capacity", true)}
+          <TextInput
+            style={styles.input}
+            placeholder="500"
+            keyboardType="number-pad"
+            value={capacity}
+            onChangeText={setCapacity}
+            editable={!loading}
+          />
         </View>
 
-        {/* Photos */}
-        <View style={styles.formCard}>
-          <View style={styles.sectionTop}>
-            <View style={styles.sectionIcon}>
-              <Ionicons name="images-outline" size={19} color={PURPLE} />
-            </View>
-            <View style={styles.sectionCopy}>
-              <Text style={styles.sectionHeading}>Venue photo gallery</Text>
-              <Text style={styles.sectionSubheading}>Show your best spaces and facilities</Text>
-            </View>
-            <Text style={styles.stepText}>03 / 03</Text>
-          </View>
-
-          <View style={styles.photoCountRow}>
-            <Text style={styles.photoCountLabel}>Photos added</Text>
-            <Text style={styles.photoCountValue}>{selectedImages.length} of {MAX_IMAGES}</Text>
-          </View>
-          <View style={styles.progressTrack}>
-            <View
-              style={[
-                styles.progressFill,
-                { width: `${(selectedImages.length / MAX_IMAGES) * 100}%` },
-              ]}
-            />
-          </View>
+        {/* PHOTOS */}
+        <View style={styles.card}>
+          <Text style={styles.sectionTitle}>03. Venue photo gallery</Text>
+          <Text style={styles.subtitle}>
+            {selectedImages.length} of {MAX_IMAGES} photos selected
+          </Text>
 
           <TouchableOpacity
             style={styles.uploadBox}
             onPress={pickImages}
-            activeOpacity={0.82}
             disabled={loading || selectedImages.length >= MAX_IMAGES}
           >
-            <View style={styles.uploadGraphic}>
-              <View style={styles.uploadGraphicCircle}>
-                <Ionicons name="cloud-upload" size={29} color={PURPLE} />
-              </View>
-              <View style={styles.uploadSparkle}>
-                <Ionicons name="sparkles" size={14} color="#E0A23D" />
-              </View>
-            </View>
+            <Ionicons
+              name="cloud-upload-outline"
+              size={38}
+              color={PURPLE}
+            />
             <Text style={styles.uploadTitle}>Upload venue photos</Text>
-            <Text style={styles.uploadDescription}>Tap to browse your gallery</Text>
-            <View style={styles.uploadFormatPill}>
-              <Ionicons name="checkmark-circle" size={12} color="#438B65" />
-              <Text style={styles.uploadFormats}>JPEG, PNG or WebP · Up to 5 MB each</Text>
-            </View>
-            <Text style={styles.uploadLimit}>Maximum {MAX_IMAGES} photos</Text>
+            <Text style={styles.subtitle}>
+              JPEG, PNG or WebP · Up to 5 MB each
+            </Text>
           </TouchableOpacity>
 
-          {selectedImages.length > 0 ? (
-            <View style={styles.previewGrid}>
-              {selectedImages.map((image, index) => (
-                <View key={`${image.uri}-${index}`} style={styles.previewItem}>
-                  <Image source={{ uri: image.uri }} style={styles.previewImage} />
-                  <TouchableOpacity
-                    style={styles.removeImageButton}
-                    onPress={() => removeImage(index)}
-                    disabled={loading}
-                  >
-                    <Ionicons name="close" size={16} color="#FFFFFF" />
-                  </TouchableOpacity>
-                  {index === 0 ? (
-                    <View style={styles.coverBadge}>
-                      <Ionicons name="star" size={9} color="#FFFFFF" />
-                      <Text style={styles.coverBadgeText}>COVER</Text>
-                    </View>
-                  ) : null}
-                </View>
-              ))}
-              {selectedImages.length < MAX_IMAGES ? (
-                <TouchableOpacity style={styles.addMoreTile} onPress={pickImages} disabled={loading}>
-                  <Ionicons name="add" size={26} color={PURPLE} />
-                  <Text style={styles.addMoreText}>Add more</Text>
+          <View style={styles.previewGrid}>
+            {selectedImages.map((image, index) => (
+              <View key={`${image.uri}-${index}`} style={styles.previewItem}>
+                <Image
+                  source={{ uri: image.uri }}
+                  style={styles.previewImage}
+                />
+                <TouchableOpacity
+                  style={styles.removeButton}
+                  onPress={() => removeImage(index)}
+                  disabled={loading}
+                >
+                  <Ionicons name="close" size={17} color="#FFFFFF" />
                 </TouchableOpacity>
-              ) : null}
-            </View>
-          ) : (
-            <View style={styles.emptyPhotoHint}>
-              <Ionicons name="image-outline" size={16} color="#9B91AA" />
-              <Text style={styles.emptyPhotoText}>Your selected photos will appear here.</Text>
-            </View>
-          )}
+                {index === 0 && (
+                  <View style={styles.coverBadge}>
+                    <Text style={styles.coverText}>COVER</Text>
+                  </View>
+                )}
+              </View>
+            ))}
+          </View>
         </View>
 
-        {/* Review note */}
+        {/* REVIEW */}
         <View style={styles.reviewCard}>
-          <View style={styles.reviewIcon}>
-            <Ionicons name="shield-checkmark-outline" size={21} color="#438B65" />
-          </View>
-          <View style={styles.reviewCopy}>
+          <Ionicons
+            name="shield-checkmark-outline"
+            size={24}
+            color="#438B65"
+          />
+          <View style={{ flex: 1 }}>
             <Text style={styles.reviewTitle}>What happens next?</Text>
             <Text style={styles.reviewText}>
-              Our admin team will review your venue details and photos. Your listing will become visible to customers after approval.
+              Our admin team will review your venue. Your listing will
+              become visible after approval.
             </Text>
           </View>
         </View>
 
         <TouchableOpacity
-          style={[styles.submitButton, loading && styles.disabledButton]}
+          style={[
+            styles.submitButton,
+            loading && { opacity: 0.6 },
+          ]}
           onPress={saveVenue}
           disabled={loading}
-          activeOpacity={0.86}
+          activeOpacity={0.85}
         >
           {loading ? (
-            <ActivityIndicator color="#FFFFFF" />
+            <>
+              <ActivityIndicator color="#FFFFFF" />
+              <Text style={styles.submitText}>Uploading...</Text>
+            </>
           ) : (
             <>
-              <Ionicons name="paper-plane-outline" size={19} color="#FFFFFF" />
-              <Text style={styles.submitButtonText}>Submit venue for review</Text>
-              <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
+              <Ionicons
+                name="paper-plane-outline"
+                size={19}
+                color="#FFFFFF"
+              />
+              <Text style={styles.submitText}>
+                Submit venue for review
+              </Text>
+              <Ionicons
+                name="arrow-forward"
+                size={18}
+                color="#FFFFFF"
+              />
             </>
           )}
         </TouchableOpacity>
 
-        <Text style={styles.footerText}>
+        <Text style={styles.footer}>
           By submitting, you confirm that the venue information is accurate.
         </Text>
       </ScrollView>
@@ -524,24 +502,22 @@ export default function NewVenueScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "#F6F4FA" },
-  container: { flex: 1 },
   content: { padding: 16, paddingBottom: 42 },
-
   hero: {
-    minHeight: 315,
-    borderRadius: 25,
-    overflow: "hidden",
+    minHeight: 290,
+    borderRadius: 24,
     padding: 20,
     justifyContent: "space-between",
+    overflow: "hidden",
     backgroundColor: "#38265C",
-    marginBottom: 23,
+    marginBottom: 22,
   },
-  heroImage: { borderRadius: 25 },
+  heroImage: { borderRadius: 24 },
   heroShade: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: "rgba(23, 13, 42, 0.66)",
+    backgroundColor: "rgba(23,13,42,0.66)",
   },
-  heroTopRow: {
+  heroTop: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
@@ -550,159 +526,86 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 7,
-    paddingHorizontal: 11,
-    paddingVertical: 8,
+    backgroundColor: "rgba(255,255,255,0.18)",
+    padding: 9,
     borderRadius: 20,
-    backgroundColor: "rgba(255,255,255,0.18)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.26)",
   },
-  aiBadgeText: { color: "#FFFFFF", fontSize: 9, fontWeight: "900", letterSpacing: 1 },
-  heroIcon: {
-    width: 39,
-    height: 39,
-    borderRadius: 14,
-    backgroundColor: "rgba(255,255,255,0.18)",
-    alignItems: "center",
-    justifyContent: "center",
+  aiText: {
+    color: "#FFFFFF",
+    fontSize: 9,
+    fontWeight: "900",
   },
-  heroContent: { marginTop: 35 },
-  heroEyebrow: { color: "#E3D5FF", fontSize: 10, fontWeight: "900", letterSpacing: 2 },
-  heroTitle: { color: "#FFFFFF", fontSize: 34, lineHeight: 39, fontWeight: "900", marginTop: 8 },
+  eyebrow: {
+    color: "#E3D5FF",
+    fontSize: 10,
+    fontWeight: "900",
+    letterSpacing: 2,
+  },
+  heroTitle: {
+    color: "#FFFFFF",
+    fontSize: 33,
+    lineHeight: 39,
+    fontWeight: "900",
+    marginTop: 8,
+  },
   heroDescription: {
-    color: "rgba(255,255,255,0.88)",
+    color: "#FFFFFF",
     fontSize: 12,
-    lineHeight: 19,
     marginTop: 10,
-    maxWidth: 310,
+    lineHeight: 19,
   },
-  heroFeatureRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 17 },
-  heroFeature: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    backgroundColor: "rgba(255,255,255,0.16)",
-    borderRadius: 20,
-    paddingHorizontal: 9,
-    paddingVertical: 7,
+  heading: {
+    color: DARK,
+    fontSize: 23,
+    fontWeight: "900",
   },
-  heroFeatureText: { color: "#FFFFFF", fontSize: 9, fontWeight: "700" },
-
-  introRow: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 15 },
-  introIcon: {
-    width: 45,
-    height: 45,
-    borderRadius: 15,
-    backgroundColor: "#ECE5FA",
-    alignItems: "center",
-    justifyContent: "center",
+  subtitle: {
+    color: MUTED,
+    fontSize: 11,
+    marginTop: 5,
+    marginBottom: 14,
   },
-  introCopy: { flex: 1 },
-  heading: { color: DARK, fontSize: 22, fontWeight: "900" },
-  subtitle: { color: MUTED, fontSize: 12, lineHeight: 18, marginTop: 3 },
-
-  tipCard: {
-    flexDirection: "row",
-    gap: 11,
-    padding: 14,
-    borderRadius: 16,
-    backgroundColor: "#FFF9ED",
-    borderWidth: 1,
-    borderColor: "#F5E8CB",
-    marginBottom: 17,
-  },
-  tipIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 11,
-    backgroundColor: "#FFF0D1",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  tipCopy: { flex: 1 },
-  tipTitle: { color: "#5B431D", fontSize: 12, fontWeight: "900" },
-  tipText: { color: "#806C4C", fontSize: 11, lineHeight: 17, marginTop: 4 },
-
-  formCard: {
+  card: {
     backgroundColor: "#FFFFFF",
-    borderRadius: 21,
+    borderRadius: 20,
     padding: 17,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: BORDER,
-    shadowColor: "#2B1945",
-    shadowOpacity: 0.045,
-    shadowRadius: 13,
-    shadowOffset: { width: 0, height: 5 },
+    borderColor: "#EEEAF4",
     elevation: 2,
   },
-  sectionTop: { flexDirection: "row", alignItems: "center", marginBottom: 21 },
-  sectionIcon: {
-    width: 39,
-    height: 39,
-    borderRadius: 13,
-    backgroundColor: "#F0EBFA",
-    alignItems: "center",
-    justifyContent: "center",
-    marginRight: 10,
+  sectionTitle: {
+    color: DARK,
+    fontSize: 16,
+    fontWeight: "900",
+    marginBottom: 18,
   },
-  sectionCopy: { flex: 1 },
-  sectionHeading: { color: DARK, fontSize: 16, fontWeight: "900" },
-  sectionSubheading: { color: MUTED, fontSize: 10, marginTop: 3 },
-  stepText: { color: "#A59BAC", fontSize: 9, fontWeight: "900", letterSpacing: 0.5 },
-
-  label: { color: "#382F46", fontSize: 11, fontWeight: "800", marginBottom: 8 },
-  required: { color: "#D94D64" },
-  inputWrap: {
+  label: {
+    color: "#382F46",
+    fontSize: 11,
+    fontWeight: "800",
+    marginBottom: 8,
+  },
+  input: {
     minHeight: 49,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
     backgroundColor: "#FAF9FC",
     borderWidth: 1,
     borderColor: "#EEEAF3",
     borderRadius: 13,
     paddingHorizontal: 13,
+    paddingVertical: 12,
     marginBottom: 16,
-  },
-  input: { flex: 1, color: DARK, fontSize: 13, paddingVertical: 12 },
-  addressWrap: { alignItems: "flex-start", paddingTop: 12 },
-  addressIcon: { marginTop: 2 },
-  addressInput: { minHeight: 55, textAlignVertical: "top", paddingTop: 0 },
-  textArea: {
-    minHeight: 105,
-    backgroundColor: "#FAF9FC",
-    borderWidth: 1,
-    borderColor: "#EEEAF3",
-    borderRadius: 13,
-    paddingHorizontal: 13,
-    paddingVertical: 13,
     color: DARK,
     fontSize: 13,
-    lineHeight: 19,
   },
-  descriptionArea: { marginBottom: 7 },
-  helperText: { color: "#A39BAE", fontSize: 10, lineHeight: 15, marginBottom: 4 },
-
-  twoColumn: { flexDirection: "row", gap: 11 },
-  halfField: { flex: 1, minWidth: 0 },
-  rupee: { color: "#8E849D", fontSize: 17, fontWeight: "800" },
-  priceNote: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 7,
-    backgroundColor: "#F5F1FC",
-    borderRadius: 11,
-    padding: 11,
-    marginTop: 3,
+  multiline: {
+    minHeight: 75,
+    textAlignVertical: "top",
   },
-  priceNoteText: { color: "#746487", fontSize: 10, lineHeight: 15, flex: 1 },
-
-  photoCountRow: { flexDirection: "row", justifyContent: "space-between", marginBottom: 8 },
-  photoCountLabel: { color: "#62596F", fontSize: 11, fontWeight: "700" },
-  photoCountValue: { color: PURPLE, fontSize: 11, fontWeight: "900" },
-  progressTrack: { height: 6, backgroundColor: "#F0ECF5", borderRadius: 8, overflow: "hidden", marginBottom: 16 },
-  progressFill: { height: "100%", backgroundColor: PURPLE, borderRadius: 8 },
+  description: {
+    minHeight: 105,
+    textAlignVertical: "top",
+  },
   uploadBox: {
     alignItems: "center",
     borderWidth: 1.5,
@@ -710,55 +613,39 @@ const styles = StyleSheet.create({
     borderColor: "#BFAEE0",
     backgroundColor: "#FBF9FE",
     borderRadius: 17,
-    paddingHorizontal: 12,
-    paddingVertical: 20,
+    padding: 22,
   },
-  uploadGraphic: { position: "relative", marginBottom: 10 },
-  uploadGraphicCircle: {
-    width: 61,
-    height: 61,
-    borderRadius: 21,
-    backgroundColor: "#EEE8FA",
-    alignItems: "center",
-    justifyContent: "center",
+  uploadTitle: {
+    color: DARK,
+    fontSize: 14,
+    fontWeight: "900",
+    marginTop: 10,
   },
-  uploadSparkle: {
-    position: "absolute",
-    right: -5,
-    top: -5,
-    width: 25,
-    height: 25,
-    borderRadius: 10,
-    backgroundColor: "#FFF1D8",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  uploadTitle: { color: DARK, fontSize: 14, fontWeight: "900" },
-  uploadDescription: { color: MUTED, fontSize: 11, marginTop: 5 },
-  uploadFormatPill: {
+  previewGrid: {
     flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    backgroundColor: "#F0F7F2",
-    borderRadius: 20,
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    marginTop: 12,
+    flexWrap: "wrap",
+    gap: 9,
+    marginTop: 15,
   },
-  uploadFormats: { color: "#65816D", fontSize: 9, fontWeight: "700" },
-  uploadLimit: { color: "#A49BAD", fontSize: 9, marginTop: 8 },
-
-  previewGrid: { flexDirection: "row", flexWrap: "wrap", gap: 9, marginTop: 15 },
-  previewItem: { width: "31.5%", aspectRatio: 1, borderRadius: 13, overflow: "hidden", position: "relative" },
-  previewImage: { width: "100%", height: "100%" },
-  removeImageButton: {
+  previewItem: {
+    width: "31.5%",
+    aspectRatio: 1,
+    borderRadius: 13,
+    overflow: "hidden",
+    position: "relative",
+  },
+  previewImage: {
+    width: "100%",
+    height: "100%",
+  },
+  removeButton: {
     position: "absolute",
     top: 6,
     right: 6,
     width: 25,
     height: 25,
     borderRadius: 13,
-    backgroundColor: "rgba(30,20,42,0.78)",
+    backgroundColor: "rgba(30,20,42,0.8)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -766,30 +653,16 @@ const styles = StyleSheet.create({
     position: "absolute",
     bottom: 6,
     left: 6,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
     backgroundColor: PURPLE,
-    borderRadius: 6,
     paddingHorizontal: 7,
     paddingVertical: 5,
+    borderRadius: 6,
   },
-  coverBadgeText: { color: "#FFFFFF", fontSize: 8, fontWeight: "900" },
-  addMoreTile: {
-    width: "31.5%",
-    aspectRatio: 1,
-    borderRadius: 13,
-    borderWidth: 1,
-    borderColor: "#D9CDED",
-    borderStyle: "dashed",
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#FBF9FE",
+  coverText: {
+    color: "#FFFFFF",
+    fontSize: 8,
+    fontWeight: "900",
   },
-  addMoreText: { color: PURPLE, fontSize: 9, fontWeight: "800", marginTop: 3 },
-  emptyPhotoHint: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, marginTop: 14 },
-  emptyPhotoText: { color: "#A39BAE", fontSize: 10 },
-
   reviewCard: {
     flexDirection: "row",
     gap: 11,
@@ -800,18 +673,17 @@ const styles = StyleSheet.create({
     padding: 14,
     marginBottom: 17,
   },
-  reviewIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
-    backgroundColor: "#DFF0E4",
-    alignItems: "center",
-    justifyContent: "center",
+  reviewTitle: {
+    color: "#315D40",
+    fontSize: 12,
+    fontWeight: "900",
   },
-  reviewCopy: { flex: 1 },
-  reviewTitle: { color: "#315D40", fontSize: 12, fontWeight: "900" },
-  reviewText: { color: "#5E7A67", fontSize: 10, lineHeight: 16, marginTop: 4 },
-
+  reviewText: {
+    color: "#5E7A67",
+    fontSize: 10,
+    lineHeight: 16,
+    marginTop: 4,
+  },
   submitButton: {
     minHeight: 56,
     borderRadius: 16,
@@ -821,14 +693,17 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 11,
     paddingHorizontal: 18,
-    shadowColor: PURPLE,
-    shadowOpacity: 0.24,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 6 },
     elevation: 4,
   },
-  submitButtonText: { color: "#FFFFFF", fontSize: 14, fontWeight: "900" },
-  disabledButton: { opacity: 0.65 },
-  footerText: { color: "#A39BAE", fontSize: 9, textAlign: "center", lineHeight: 15, marginTop: 12 },
+  submitText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "900",
+  },
+  footer: {
+    color: "#A39BAE",
+    fontSize: 9,
+    textAlign: "center",
+    marginTop: 12,
+  },
 });
-
