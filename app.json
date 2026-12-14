@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "Venuecart",
+    "slug": "venuecart",
+    "scheme": "venuecart",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "plugins": [
+      "expo-router",
+      "expo-asset",
+      "expo-font",
+      "@react-native-community/datetimepicker"
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "in.venuecart.app"
+    },
+    "android": {
+      "package": "in.venuecart.app"
+    }
+  }
+}
