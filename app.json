@@ -1,4 +1,3 @@
-
 {
   "expo": {
     "name": "Venuecart",
@@ -7,7 +6,7 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
-    "icon": "./assets/images/icon.png",
+    "icon":"./assets/image/icon.png",
     "plugins": [
       "expo-router",
       "expo-asset",
@@ -22,7 +21,7 @@
     "android": {
       "package": "in.venuecart.app",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/images/icon.png",
+        "foregroundImage": "./assets/image/icon.png",
         "backgroundColor": "#260044"
       }
     },
@@ -33,8 +32,9 @@
         }
       },
       "eas": {
-        "projectId": "14fc3f62-82a0-454c-aa2c-7393e232f53b"
+        "projectId": "09204e01-631b-4451-9914-f3cc8cb5f6bf"
       }
-    }
+    },
+    "owner": "digiweb-systems"
   }
 }
