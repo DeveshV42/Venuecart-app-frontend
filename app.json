@@ -1,3 +1,4 @@
+
 {
   "expo": {
     "name": "Venuecart",
@@ -6,6 +7,7 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
+    "icon": "./assets/images/icon.png",
     "plugins": [
       "expo-router",
       "expo-asset",
@@ -18,7 +20,11 @@
       "bundleIdentifier": "in.venuecart.app"
     },
     "android": {
-      "package": "in.venuecart.app"
+      "package": "in.venuecart.app",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/icon.png",
+        "backgroundColor": "#260044"
+      }
     },
     "extra": {
       "router": {
