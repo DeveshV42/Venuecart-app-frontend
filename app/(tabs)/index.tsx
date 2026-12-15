@@ -1,10 +1,29 @@
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+
 import {
-  View, Text, TextInput, TouchableOpacity, ScrollView,
-  StyleSheet, ActivityIndicator, Alert, RefreshControl,
-  Modal, KeyboardAvoidingView, Platform, StatusBar, Image,
-  Animated, Easing
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  FlatList,
+  ScrollView,
+  StyleSheet,
+  ActivityIndicator,
+  Alert,
+  RefreshControl,
+  Modal,
+  KeyboardAvoidingView,
+  Platform,
+  StatusBar,
+  Image,
+  Animated,
 } from "react-native";
 
 import { router, useFocusEffect } from "expo-router";
@@ -47,53 +66,26 @@ const C = {
   white: "#FFFFFF",
   text: "#243B53",
   muted: "#8293A5",
-  border: "#E3EBEF"
+  border: "#E3EBEF",
 };
 
+// Static icon: avoids continuous background animation.
 function AnimatedIcon({
   name,
   color = C.teal,
-  size = 24
+  size = 24,
 }: {
   name: React.ComponentProps<typeof Ionicons>["name"];
   color?: string;
   size?: number;
 }) {
-  const scale = useRef(new Animated.Value(1)).current;
-
-  useEffect(() => {
-    const animation = Animated.loop(
-      Animated.sequence([
-        Animated.timing(scale, {
-          toValue: 1.10,
-          duration: 1000,
-          easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true
-        }),
-        Animated.timing(scale, {
-          toValue: 1,
-          duration: 1000,
-          easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true
-        })
-      ])
-    );
-
-    animation.start();
-    return () => animation.stop();
-  }, [scale]);
-
-  return (
-    <Animated.View style={{ transform: [{ scale }] }}>
-      <Ionicons name={name} size={size} color={color} />
-    </Animated.View>
-  );
+  return <Ionicons name={name} size={size} color={color} />;
 }
 
 function AccentOrb({
   color,
   size = 100,
-  style
+  style,
 }: {
   color: string;
   size?: number;
@@ -108,9 +100,9 @@ function AccentOrb({
           height: size,
           borderRadius: size / 2,
           backgroundColor: color,
-          opacity: 0.18
+          opacity: 0.18,
         },
-        style
+        style,
       ]}
     />
   );
@@ -128,112 +120,207 @@ export default function HomeScreen() {
 
   const pulse = useRef(new Animated.Value(1)).current;
 
+  // Prevent unnecessary API calls when returning to this screen.
+  const lastFetchRef = useRef(0);
+  const requestRef = useRef(false);
+  const mountedRef = useRef(true);
+  const currentRoleRef = useRef(user?.role);
+
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: "welcome",
       sender: "assistant",
-      text: "Hi! Welcome to Venuecart. 👋\n\nI'm your Venuecart Help Assistant. Ask me about bookings, adding a venue, approvals or your account."
-    }
+      text:
+        "Hi! Welcome to Venuecart. 👋\n\n" +
+        "I'm your Venuecart Help Assistant. Ask me about bookings, adding a venue, approvals or your account.",
+    },
   ]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const animation = Animated.loop(
       Animated.sequence([
         Animated.timing(pulse, {
-          toValue: 1.10,
-          duration: 900,
-          useNativeDriver: true
+          toValue: 1.08,
+          duration: 1000,
+          useNativeDriver: true,
         }),
         Animated.timing(pulse, {
           toValue: 1,
-          duration: 900,
-          useNativeDriver: true
-        })
+          duration: 1000,
+          useNativeDriver: true,
+        }),
       ])
     );
 
     animation.start();
+
     return () => animation.stop();
   }, [pulse]);
 
   const getVenueList = (data: any): Venue[] => {
     if (Array.isArray(data)) return data;
     if (Array.isArray(data?.venues)) return data.venues;
+    if (Array.isArray(data?.data)) return data.data;
     return [];
   };
 
+  // Keep duplicate filtering, but use the venue ID as the primary identity.
   const removeDuplicateVenues = (list: Venue[]): Venue[] => {
     const unique = new Map<string, Venue>();
 
     list.forEach((venue) => {
-      const normalize = (value: unknown) =>
-        String(value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+      if (!venue?._id) return;
 
-      const key = [
-        normalize(venue.name),
-        normalize(venue.city),
-        normalize(venue.address),
-        normalize(venue.capacity),
-        normalize(venue.pricePerEvent ?? venue.price),
-        normalize(venue.description)
-      ].join("|");
-
-      if (!unique.has(key)) unique.set(key, venue);
+      if (!unique.has(String(venue._id))) {
+        unique.set(String(venue._id), venue);
+      }
     });
 
     return Array.from(unique.values());
   };
 
-  const loadOwnerVenues = useCallback(async (refresh = false) => {
-    try {
-      refresh ? setRefreshing(true) : setLoading(true);
+  const loadVenues = useCallback(
+    async (role: string, refresh = false) => {
+      if (role !== "owner" && role !== "customer") {
+        setLoading(false);
+        return;
+      }
 
-      const data = await apiRequest("/venues/mine");
-      const list = getVenueList(data);
+      // Avoid duplicate requests.
+      if (requestRef.current) return;
 
-      setVenues(removeDuplicateVenues(list));
-      console.log("OWNER VENUES:", list.length);
-    } catch (error: any) {
-      console.error("OWNER VENUES ERROR:", error);
-      Alert.alert(
-        "Unable to load venues",
-        error?.message || "Please try again."
-      );
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
+      // Reuse recently loaded data when returning to Home.
+      const cacheIsFresh =
+        Date.now() - lastFetchRef.current < 30000;
 
-  const loadPublicVenues = useCallback(async (refresh = false) => {
-    try {
-      refresh ? setRefreshing(true) : setLoading(true);
+      if (!refresh && cacheIsFresh && venues.length > 0) {
+        setLoading(false);
+        return;
+      }
 
-      const data = await apiRequest("/venues");
-      setVenues(removeDuplicateVenues(getVenueList(data)));
-    } catch (error: any) {
-      console.error("PUBLIC VENUES ERROR:", error);
-      Alert.alert(
-        "Unable to load venues",
-        error?.message || "Please try again."
-      );
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
+      requestRef.current = true;
+
+      if (refresh) {
+        setRefreshing(true);
+      } else if (venues.length === 0) {
+        setLoading(true);
+      }
+
+      try {
+        const endpoint =
+          role === "owner" ? "/venues/mine" : "/venues";
+
+        const data = await apiRequest(endpoint);
+        const list = removeDuplicateVenues(getVenueList(data));
+
+        if (mountedRef.current) {
+          setVenues(list);
+          lastFetchRef.current = Date.now();
+        }
+
+        console.log(`${role.toUpperCase()} VENUES:`, list.length);
+      } catch (error: any) {
+        console.error(`${role.toUpperCase()} VENUES ERROR:`, error);
+
+        if (mountedRef.current) {
+          Alert.alert(
+            "Unable to load venues",
+            error?.message || "Please try again."
+          );
+        }
+      } finally {
+        requestRef.current = false;
+
+        if (mountedRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [venues.length]
+  );
+
+  const loadOwnerVenues = useCallback(
+    (refresh = false) => loadVenues("owner", refresh),
+    [loadVenues]
+  );
+
+  const loadPublicVenues = useCallback(
+    (refresh = false) => loadVenues("customer", refresh),
+    [loadVenues]
+  );
 
   useFocusEffect(
     useCallback(() => {
-      if (user?.role === "owner") {
+      const role = user?.role || "";
+
+      if (currentRoleRef.current !== role) {
+        lastFetchRef.current = 0;
+        currentRoleRef.current = role;
+        setVenues([]);
+      }
+
+      if (role === "owner") {
         loadOwnerVenues();
-      } else if (user?.role === "customer") {
+      } else if (role === "customer") {
         loadPublicVenues();
       } else {
         setLoading(false);
       }
     }, [user?.role, loadOwnerVenues, loadPublicVenues])
   );
+
+  const filteredVenues = useMemo(() => {
+    const query = search.trim().toLowerCase();
+
+    if (!query) return venues;
+
+    return venues.filter((venue) => {
+      const name = venue.name?.toLowerCase() || "";
+      const city = venue.city?.toLowerCase() || "";
+      const address = venue.address?.toLowerCase() || "";
+
+      return (
+        name.includes(query) ||
+        city.includes(query) ||
+        address.includes(query)
+      );
+    });
+  }, [venues, search]);
+
+  const formatPrice = (price?: number) =>
+    Number(price ?? 0).toLocaleString("en-IN");
+
+  const getImageUrl = (image: any): string | null => {
+    if (typeof image === "string") return image;
+
+    return (
+      image?.url ||
+      image?.uri ||
+      image?.secure_url ||
+      null
+    );
+  };
+
+  const statusStyle = (status?: string) => {
+    if (status === "approved") return styles.approvedBadge;
+    if (status === "rejected") return styles.rejectedBadge;
+    return styles.pendingBadge;
+  };
+
+  const statusTextStyle = (status?: string) => {
+    if (status === "approved") return styles.approvedText;
+    if (status === "rejected") return styles.rejectedText;
+    return styles.pendingText;
+  };
 
   const getAssistantReply = (question: string): string => {
     const q = question.toLowerCase();
@@ -243,7 +330,14 @@ export default function HomeScreen() {
       q.includes("create venue") ||
       q.includes("list venue")
     ) {
-      return "To add your venue:\n\n1. Open your Owner Dashboard.\n2. Tap '+ Add New Venue'.\n3. Enter venue name, location, price and capacity.\n4. Submit your venue.\n\nYour venue will be sent for admin approval.";
+      return (
+        "To add your venue:\n\n" +
+        "1. Open your Owner Dashboard.\n" +
+        "2. Tap '+ Add New Venue'.\n" +
+        "3. Enter venue name, location, price and capacity.\n" +
+        "4. Submit your venue.\n\n" +
+        "Your venue will be sent for admin approval."
+      );
     }
 
     if (
@@ -271,7 +365,7 @@ export default function HomeScreen() {
     }
 
     if (q.includes("duplicate") || q.includes("repeated")) {
-      return "Pull down to refresh. The dashboard filters identical venue details from its displayed list.";
+      return "Pull down to refresh. The dashboard displays each venue ID only once.";
     }
 
     if (
@@ -287,47 +381,26 @@ export default function HomeScreen() {
 
   const sendMessage = (questionText?: string) => {
     const question = (questionText ?? chatInput).trim();
+
     if (!question) return;
 
     const time = Date.now();
 
-    setMessages(previous => [
+    setMessages((previous) => [
       ...previous,
-      { id: `${time}-user`, sender: "user", text: question },
+      {
+        id: `${time}-user`,
+        sender: "user",
+        text: question,
+      },
       {
         id: `${time}-assistant`,
         sender: "assistant",
-        text: getAssistantReply(question)
-      }
+        text: getAssistantReply(question),
+      },
     ]);
 
     setChatInput("");
-  };
-
-  const filteredVenues = venues.filter((venue) =>
-    `${venue.name} ${venue.city || ""} ${venue.address || ""}`
-      .toLowerCase()
-      .includes(search.toLowerCase())
-  );
-
-  const formatPrice = (price?: number) =>
-    Number(price ?? 0).toLocaleString("en-IN");
-
-  const getImageUrl = (image: any) => {
-    if (typeof image === "string") return image;
-    return image?.url || image?.uri || image?.secure_url || null;
-  };
-
-  const statusStyle = (status?: string) => {
-    if (status === "approved") return styles.approvedBadge;
-    if (status === "rejected") return styles.rejectedBadge;
-    return styles.pendingBadge;
-  };
-
-  const statusTextStyle = (status?: string) => {
-    if (status === "approved") return styles.approvedText;
-    if (status === "rejected") return styles.rejectedText;
-    return styles.pendingText;
   };
 
   const renderAssistant = () => (
@@ -335,7 +408,7 @@ export default function HomeScreen() {
       <Animated.View
         style={[
           styles.aiButtonOuter,
-          { transform: [{ scale: pulse }] }
+          { transform: [{ scale: pulse }] },
         ]}
       >
         <TouchableOpacity
@@ -363,11 +436,18 @@ export default function HomeScreen() {
 
               <View style={styles.chatHeaderLeft}>
                 <View style={styles.chatAvatar}>
-                  <AnimatedIcon name="sparkles" color="#FFFFFF" size={23} />
+                  <AnimatedIcon
+                    name="sparkles"
+                    color="#FFFFFF"
+                    size={23}
+                  />
                 </View>
+
                 <View>
                   <Text style={styles.chatTitle}>Venuecart AI</Text>
-                  <Text style={styles.chatSubtitle}>● Online · Ready to help</Text>
+                  <Text style={styles.chatSubtitle}>
+                    ● Online · Ready to help
+                  </Text>
                 </View>
               </View>
 
@@ -391,13 +471,14 @@ export default function HomeScreen() {
                     styles.messageBubble,
                     message.sender === "user"
                       ? styles.userMessage
-                      : styles.assistantMessage
+                      : styles.assistantMessage,
                   ]}
                 >
                   <Text
                     style={[
                       styles.messageText,
-                      message.sender === "user" && styles.userMessageText
+                      message.sender === "user" &&
+                        styles.userMessageText,
                     ]}
                   >
                     {message.text}
@@ -412,14 +493,16 @@ export default function HomeScreen() {
               {[
                 "How do I add a venue?",
                 "How does venue approval work?",
-                "How can I book a venue?"
+                "How can I book a venue?",
               ].map((question) => (
                 <TouchableOpacity
                   key={question}
                   style={styles.quickQuestion}
                   onPress={() => sendMessage(question)}
                 >
-                  <Text style={styles.quickQuestionText}>{question}</Text>
+                  <Text style={styles.quickQuestionText}>
+                    {question}
+                  </Text>
                   <Ionicons
                     name="arrow-forward-circle"
                     size={21}
@@ -439,6 +522,7 @@ export default function HomeScreen() {
                 onSubmitEditing={() => sendMessage()}
                 returnKeyType="send"
               />
+
               <TouchableOpacity
                 style={styles.sendButton}
                 onPress={() => sendMessage()}
@@ -463,6 +547,7 @@ export default function HomeScreen() {
           <View style={styles.brandMark}>
             <Ionicons name="diamond" size={13} color="#FFFFFF" />
           </View>
+
           <Text style={styles.brand}>VENUECART</Text>
         </View>
 
@@ -483,8 +568,16 @@ export default function HomeScreen() {
     action?: React.ReactNode
   ) => (
     <View style={styles.heroCard}>
-      <AccentOrb color="#2DD4BF" size={125} style={{ right: -32, top: -45 }} />
-      <AccentOrb color="#60A5FA" size={90} style={{ right: 55, bottom: -48 }} />
+      <AccentOrb
+        color="#2DD4BF"
+        size={125}
+        style={{ right: -32, top: -45 }}
+      />
+      <AccentOrb
+        color="#60A5FA"
+        size={90}
+        style={{ right: 55, bottom: -48 }}
+      />
 
       <View style={styles.heroSparkle}>
         <Ionicons name="sparkles" size={17} color="#FFFFFF" />
@@ -492,14 +585,28 @@ export default function HomeScreen() {
 
       <Text style={styles.welcomeEyebrow}>{eyebrow}</Text>
       <Text style={styles.welcomeTitle}>{title}</Text>
-      <Text style={styles.welcomeDescription}>{description}</Text>
+      <Text style={styles.welcomeDescription}>
+        {description}
+      </Text>
 
       {action}
 
       <View style={styles.heroDecoration}>
-        <Ionicons name="calendar" size={27} color="rgba(255,255,255,0.18)" />
-        <Ionicons name="heart" size={19} color="rgba(255,255,255,0.25)" />
-        <Ionicons name="sparkles" size={22} color="rgba(255,255,255,0.35)" />
+        <Ionicons
+          name="calendar"
+          size={27}
+          color="rgba(255,255,255,0.18)"
+        />
+        <Ionicons
+          name="heart"
+          size={19}
+          color="rgba(255,255,255,0.25)"
+        />
+        <Ionicons
+          name="sparkles"
+          size={22}
+          color="rgba(255,255,255,0.35)"
+        />
       </View>
     </View>
   );
@@ -521,19 +628,27 @@ export default function HomeScreen() {
       <View style={styles.emptyIcon}>
         <Ionicons name={icon} size={34} color={C.teal} />
       </View>
+
       <Text style={styles.emptyTitle}>{title}</Text>
       <Text style={styles.emptyDescription}>{description}</Text>
+
       {action}
     </View>
   );
 
-  // ADMIN DASHBOARD
+  // ---------------- ADMIN DASHBOARD ----------------
   if (user?.role === "admin") {
     return (
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor={C.bg} />
+        <StatusBar
+          barStyle="dark-content"
+          backgroundColor={C.bg}
+        />
 
-        <ScrollView contentContainerStyle={styles.pageContent}>
+        <ScrollView
+          contentContainerStyle={styles.pageContent}
+          showsVerticalScrollIndicator={false}
+        >
           {renderHeader(
             "Admin Dashboard",
             `Welcome back, ${user.name || "Admin"}`,
@@ -547,77 +662,87 @@ export default function HomeScreen() {
           )}
 
           <View style={styles.sectionHeadingRow}>
-            <Text style={styles.sectionTitle}>Platform Management</Text>
+            <Text style={styles.sectionTitle}>
+              Platform Management
+            </Text>
             <Text style={styles.sectionCaption}>QUICK ACCESS</Text>
           </View>
 
-          {/* <TouchableOpacity
+          <TouchableOpacity
             style={styles.managementCard}
             activeOpacity={0.85}
-            onPress={() => router.push("/admin/users")}
+            onPress={() => router.push("/admin/database")}
           >
-            <View style={styles.managementIcon}>
-              <AnimatedIcon name="people" color={C.teal} size={27} />
+            <View
+              style={[
+                styles.managementIcon,
+                { backgroundColor: "#FFF4E5" },
+              ]}
+            >
+              <AnimatedIcon
+                name="server"
+                color={C.amber}
+                size={27}
+              />
             </View>
 
             <View style={styles.managementText}>
-              <Text style={styles.managementTitle}>Manage Users</Text>
+              <Text style={styles.managementTitle}>
+                Database Management
+              </Text>
               <Text style={styles.managementDescription}>
-                View and manage registered users
+                View and manage Users, Venues and Bookings
               </Text>
             </View>
 
             <View style={styles.arrowCircle}>
-              <Ionicons name="arrow-forward" size={17} color={C.teal} />
+              <Ionicons
+                name="arrow-forward"
+                size={17}
+                color={C.teal}
+              />
             </View>
-          </TouchableOpacity> */}
-
-
-<TouchableOpacity
-  style={styles.managementCard}
-  activeOpacity={0.85}
-  onPress={() => router.push("/admin/database")}
->
-  <View style={[styles.managementIcon, { backgroundColor: "#FFF4E5" }]}>
-    <AnimatedIcon name="server" color={C.amber} size={27} />
-  </View>
-
-  <View style={styles.managementText}>
-    <Text style={styles.managementTitle}>Database Management</Text>
-    <Text style={styles.managementDescription}>
-      View and manage Users, Venues and Bookings
-    </Text>
-  </View>
-
-  <View style={styles.arrowCircle}>
-    <Ionicons name="arrow-forward" size={17} color={C.teal} />
-  </View>
-</TouchableOpacity>
-
+          </TouchableOpacity>
 
           <TouchableOpacity
             style={styles.managementCard}
             activeOpacity={0.85}
             onPress={() => router.push("/admin/venues")}
           >
-            <View style={[styles.managementIcon, styles.blueIcon]}>
-              <AnimatedIcon name="business" color={C.blue} size={27} />
+            <View
+              style={[styles.managementIcon, styles.blueIcon]}
+            >
+              <AnimatedIcon
+                name="business"
+                color={C.blue}
+                size={27}
+              />
             </View>
 
             <View style={styles.managementText}>
-              <Text style={styles.managementTitle}>Manage Venues</Text>
+              <Text style={styles.managementTitle}>
+                Manage Venues
+              </Text>
               <Text style={styles.managementDescription}>
                 Review, approve or reject venues
               </Text>
             </View>
 
             <View style={styles.arrowCircle}>
-              <Ionicons name="arrow-forward" size={17} color={C.teal} />
+              <Ionicons
+                name="arrow-forward"
+                size={17}
+                color={C.teal}
+              />
             </View>
           </TouchableOpacity>
 
           <View style={styles.adminInfoCard}>
-            <Ionicons name="shield-checkmark" size={21} color={C.green} />
+            <Ionicons
+              name="shield-checkmark"
+              size={21}
+              color={C.green}
+            />
             <Text style={styles.adminInfoText}>
               Your platform control center is ready.
             </Text>
@@ -629,14 +754,262 @@ export default function HomeScreen() {
     );
   }
 
-  // OWNER DASHBOARD
+  // ---------------- OWNER DASHBOARD ----------------
   if (user?.role === "owner") {
+    const ownerHeader = (
+      <View>
+        {renderHeader(
+          "Owner Dashboard",
+          `Welcome back, ${user.name || "Owner"}`,
+          "business"
+        )}
+
+        {renderHero(
+          "YOUR BUSINESS SPACE",
+          "Grow your venue business.",
+          "Showcase your property, manage listings and reach more customers.",
+          <TouchableOpacity
+            style={styles.heroButton}
+            activeOpacity={0.85}
+            onPress={() => router.push("/venue/new")}
+          >
+            <Ionicons
+              name="add-circle"
+              size={20}
+              color={C.teal}
+            />
+            <Text style={styles.heroButtonText}>
+              Add New Venue
+            </Text>
+            <Ionicons
+              name="arrow-forward"
+              size={16}
+              color={C.teal}
+            />
+          </TouchableOpacity>
+        )}
+
+        <View style={styles.sectionHeadingRow}>
+          <Text style={styles.sectionTitle}>Your Venues</Text>
+
+          <View style={styles.countPill}>
+            <Text style={styles.countPillText}>
+              {venues.length} listings
+            </Text>
+          </View>
+        </View>
+      </View>
+    );
+
+    const renderOwnerVenue = ({ item: venue }: { item: Venue }) => {
+      const coverImage = getImageUrl(venue.images?.[0]);
+
+      return (
+        <View style={styles.ownerVenueCard}>
+          <View style={styles.ownerCoverWrap}>
+            {coverImage ? (
+              <Image
+                source={{ uri: coverImage }}
+                style={styles.ownerCoverImage}
+                resizeMode="cover"
+                onError={() =>
+                  console.log(
+                    "VENUE IMAGE LOAD FAILED:",
+                    coverImage
+                  )
+                }
+              />
+            ) : (
+              <View style={styles.imageFallback}>
+                <Ionicons
+                  name="business"
+                  size={48}
+                  color={C.teal}
+                />
+                <Text style={styles.fallbackText}>
+                  Venue photo not added
+                </Text>
+              </View>
+            )}
+
+            <View style={styles.photoPill}>
+              <Ionicons
+                name="images-outline"
+                size={13}
+                color="#FFFFFF"
+              />
+              <Text style={styles.photoPillText}>
+                {venue.images?.length || 0} photos
+              </Text>
+            </View>
+
+            <View
+              style={[
+                styles.statusBadge,
+                statusStyle(venue.status),
+              ]}
+            >
+              <Text
+                style={[
+                  styles.statusText,
+                  statusTextStyle(venue.status),
+                ]}
+              >
+                {(venue.status || "pending").toUpperCase()}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.ownerVenueContent}>
+            <Text style={styles.ownerVenueName}>
+              {venue.name}
+            </Text>
+
+            <View style={styles.locationRow}>
+              <Ionicons
+                name="location"
+                size={16}
+                color={C.teal}
+              />
+              <Text style={styles.venueLocation}>
+                {venue.city ||
+                  venue.address ||
+                  "Location not added"}
+              </Text>
+            </View>
+
+            {venue.address &&
+            venue.city &&
+            venue.address !== venue.city ? (
+              <Text style={styles.fullAddress}>
+                {venue.address}
+              </Text>
+            ) : null}
+
+            <View style={styles.ownerMetricRow}>
+              <View style={styles.ownerMetricCard}>
+                <View style={styles.metricIcon}>
+                  <Ionicons
+                    name="pricetag"
+                    size={18}
+                    color={C.teal}
+                  />
+                </View>
+
+                <Text style={styles.detailLabel}>
+                  STARTING PRICE
+                </Text>
+
+                <Text style={styles.ownerMetricPrice}>
+                  ₹
+                  {formatPrice(
+                    venue.pricePerEvent ?? venue.price
+                  )}
+                </Text>
+
+                <Text style={styles.metricFootnote}>
+                  Per event
+                </Text>
+              </View>
+
+              <View
+                style={[
+                  styles.ownerMetricCard,
+                  styles.capacityCard,
+                ]}
+              >
+                <View
+                  style={[
+                    styles.metricIcon,
+                    styles.capacityIcon,
+                  ]}
+                >
+                  <Ionicons
+                    name="people"
+                    size={18}
+                    color={C.blue}
+                  />
+                </View>
+
+                <Text style={styles.detailLabel}>
+                  GUEST CAPACITY
+                </Text>
+
+                <Text style={styles.ownerMetricValue}>
+                  {venue.capacity ?? "—"}
+                </Text>
+
+                <Text style={styles.metricFootnote}>
+                  Guests
+                </Text>
+              </View>
+            </View>
+
+            {venue.description ? (
+              <View style={styles.descriptionPanel}>
+                <Text style={styles.descriptionHeading}>
+                  ABOUT THIS VENUE
+                </Text>
+                <Text style={styles.venueDescription}>
+                  {venue.description}
+                </Text>
+              </View>
+            ) : null}
+
+            {venue.status === "rejected" &&
+            venue.rejectionReason ? (
+              <View style={styles.rejectionBox}>
+                <Ionicons
+                  name="alert-circle"
+                  size={18}
+                  color={C.red}
+                />
+                <Text style={styles.rejectionText}>
+                  {venue.rejectionReason}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+        </View>
+      );
+    };
+
     return (
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor={C.bg} />
+        <StatusBar
+          barStyle="dark-content"
+          backgroundColor={C.bg}
+        />
 
-        <ScrollView
+        <FlatList
+          data={venues}
+          renderItem={renderOwnerVenue}
+          keyExtractor={(item) => item._id}
+          ListHeaderComponent={ownerHeader}
+          ListEmptyComponent={
+            loading
+              ? renderLoading("Loading your venues...")
+              : renderEmpty(
+                  "No venues yet",
+                  "Add your first venue and start showcasing your business.",
+                  "business-outline",
+                  <TouchableOpacity
+                    style={styles.primaryButton}
+                    onPress={() => router.push("/venue/new")}
+                  >
+                    <Ionicons
+                      name="add"
+                      size={18}
+                      color="#FFFFFF"
+                    />
+                    <Text style={styles.primaryButtonText}>
+                      Add Your First Venue
+                    </Text>
+                  </TouchableOpacity>
+                )
+          }
           contentContainerStyle={styles.pageContent}
+          showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -645,173 +1018,224 @@ export default function HomeScreen() {
               tintColor={C.teal}
             />
           }
-        >
-          {renderHeader(
-            "Owner Dashboard",
-            `Welcome back, ${user.name || "Owner"}`,
-            "business"
-          )}
-
-          {renderHero(
-            "YOUR BUSINESS SPACE",
-            "Grow your venue business.",
-            "Showcase your property, manage listings and reach more customers.",
-            <TouchableOpacity
-              style={styles.heroButton}
-              activeOpacity={0.85}
-              onPress={() => router.push("/venue/new")}
-            >
-              <Ionicons name="add-circle" size={20} color={C.teal} />
-              <Text style={styles.heroButtonText}>Add New Venue</Text>
-              <Ionicons name="arrow-forward" size={16} color={C.teal} />
-            </TouchableOpacity>
-          )}
-
-          <View style={styles.sectionHeadingRow}>
-            <Text style={styles.sectionTitle}>Your Venues</Text>
-            <View style={styles.countPill}>
-              <Text style={styles.countPillText}>
-                {venues.length} listings
-              </Text>
-            </View>
-          </View>
-
-          {loading ? (
-            renderLoading("Loading your venues...")
-          ) : venues.length === 0 ? (
-            renderEmpty(
-              "No venues yet",
-              "Add your first venue and start showcasing your business.",
-              "business-outline",
-              <TouchableOpacity
-                style={styles.primaryButton}
-                onPress={() => router.push("/venue/new")}
-              >
-                <Ionicons name="add" size={18} color="#FFFFFF" />
-                <Text style={styles.primaryButtonText}>
-                  Add Your First Venue
-                </Text>
-              </TouchableOpacity>
-            )
-          ) : (
-            venues.map((venue) => {
-              const coverImage = getImageUrl(venue.images?.[0]);
-
-              return (
-                <View style={styles.ownerVenueCard} key={venue._id}>
-                  <View style={styles.ownerCoverWrap}>
-                    {coverImage ? (
-                      <Image
-                        source={{ uri: coverImage }}
-                        style={styles.ownerCoverImage}
-                        resizeMode="cover"
-                        onError={() =>
-                          console.log("VENUE IMAGE LOAD FAILED:", coverImage)
-                        }
-                      />
-                    ) : (
-                      <View style={styles.imageFallback}>
-                        <Ionicons
-                          name="business"
-                          size={48}
-                          color={C.teal}
-                        />
-                        <Text style={styles.fallbackText}>
-                          Venue photo not added
-                        </Text>
-                      </View>
-                    )}
-
-                    <View style={styles.photoPill}>
-                      <Ionicons name="images-outline" size={13} color="#FFFFFF" />
-                      <Text style={styles.photoPillText}>
-                        {venue.images?.length || 0} photos
-                      </Text>
-                    </View>
-
-                    <View style={[styles.statusBadge, statusStyle(venue.status)]}>
-                      <Text style={[styles.statusText, statusTextStyle(venue.status)]}>
-                        {(venue.status || "pending").toUpperCase()}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.ownerVenueContent}>
-                    <Text style={styles.ownerVenueName}>{venue.name}</Text>
-
-                    <View style={styles.locationRow}>
-                      <Ionicons name="location" size={16} color={C.teal} />
-                      <Text style={styles.venueLocation}>
-                        {venue.city || venue.address || "Location not added"}
-                      </Text>
-                    </View>
-
-                    {venue.address && venue.city && venue.address !== venue.city ? (
-                      <Text style={styles.fullAddress}>{venue.address}</Text>
-                    ) : null}
-
-                    <View style={styles.ownerMetricRow}>
-                      <View style={styles.ownerMetricCard}>
-                        <View style={styles.metricIcon}>
-                          <Ionicons name="pricetag" size={18} color={C.teal} />
-                        </View>
-                        <Text style={styles.detailLabel}>STARTING PRICE</Text>
-                        <Text style={styles.ownerMetricPrice}>
-                          ₹{formatPrice(venue.pricePerEvent ?? venue.price)}
-                        </Text>
-                        <Text style={styles.metricFootnote}>Per event</Text>
-                      </View>
-
-                      <View style={[styles.ownerMetricCard, styles.capacityCard]}>
-                        <View style={[styles.metricIcon, styles.capacityIcon]}>
-                          <Ionicons name="people" size={18} color={C.blue} />
-                        </View>
-                        <Text style={styles.detailLabel}>GUEST CAPACITY</Text>
-                        <Text style={styles.ownerMetricValue}>
-                          {venue.capacity ?? "—"}
-                        </Text>
-                        <Text style={styles.metricFootnote}>Guests</Text>
-                      </View>
-                    </View>
-
-                    {venue.description ? (
-                      <View style={styles.descriptionPanel}>
-                        <Text style={styles.descriptionHeading}>
-                          ABOUT THIS VENUE
-                        </Text>
-                        <Text style={styles.venueDescription}>
-                          {venue.description}
-                        </Text>
-                      </View>
-                    ) : null}
-
-                    {venue.status === "rejected" && venue.rejectionReason ? (
-                      <View style={styles.rejectionBox}>
-                        <Ionicons name="alert-circle" size={18} color={C.red} />
-                        <Text style={styles.rejectionText}>
-                          {venue.rejectionReason}
-                        </Text>
-                      </View>
-                    ) : null}
-                  </View>
-                </View>
-              );
-            })
-          )}
-        </ScrollView>
+          initialNumToRender={2}
+          maxToRenderPerBatch={3}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS === "android"}
+        />
 
         {renderAssistant()}
       </View>
     );
   }
 
-  // CUSTOMER DASHBOARD
+  // ---------------- CUSTOMER DASHBOARD ----------------
+
+  const customerHeader = (
+    <View>
+      {renderHeader(
+        "Explore Venues",
+        `Welcome, ${user?.name || "Guest"}`,
+        "compass"
+      )}
+
+      {renderHero(
+        "MAKE EVERY MOMENT SPECIAL",
+        "Find your perfect event space.",
+        "Discover beautiful venues for weddings, celebrations and special occasions."
+      )}
+
+      <View style={styles.discoverHeading}>
+        <View>
+          <Text style={styles.sectionTitle}>
+            Discover Venues
+          </Text>
+          <Text style={styles.sectionSubtext}>
+            Find a place for your next celebration
+          </Text>
+        </View>
+
+        <View style={styles.discoverIcon}>
+          <Ionicons
+            name="sparkles"
+            size={20}
+            color={C.amber}
+          />
+        </View>
+      </View>
+
+      <View style={styles.searchContainer}>
+        <Ionicons
+          name="search"
+          size={21}
+          color={C.teal}
+        />
+
+        <TextInput
+          style={styles.searchInput}
+          placeholder="Search venues or cities..."
+          placeholderTextColor="#999DA5"
+          value={search}
+          onChangeText={setSearch}
+        />
+
+        {search.length > 0 && (
+          <TouchableOpacity onPress={() => setSearch("")}>
+            <Ionicons
+              name="close-circle"
+              size={19}
+              color={C.muted}
+            />
+          </TouchableOpacity>
+        )}
+      </View>
+    </View>
+  );
+
+  const renderCustomerVenue = ({
+    item: venue,
+  }: {
+    item: Venue;
+  }) => {
+    const coverImage = getImageUrl(venue.images?.[0]);
+
+    return (
+      <TouchableOpacity
+        style={styles.customerVenueCard}
+        activeOpacity={0.9}
+        onPress={() =>
+          router.push({
+            pathname: "/venue/[id]",
+            params: { id: venue._id },
+          })
+        }
+      >
+        <View style={styles.customerImageWrap}>
+          {coverImage ? (
+            <Image
+              source={{ uri: coverImage }}
+              style={styles.customerLargeImage}
+              resizeMode="cover"
+            />
+          ) : (
+            <View style={styles.imageFallback}>
+              <Ionicons
+                name="business-outline"
+                size={48}
+                color={C.teal}
+              />
+              <Text style={styles.fallbackText}>
+                Venue photo coming soon
+              </Text>
+            </View>
+          )}
+
+          <View style={styles.photoPill}>
+            <Ionicons
+              name="images-outline"
+              size={13}
+              color="#FFFFFF"
+            />
+            <Text style={styles.photoPillText}>
+              {venue.images?.length || 0} photos
+            </Text>
+          </View>
+
+          <View style={styles.imageSparkle}>
+            <Ionicons
+              name="sparkles"
+              size={17}
+              color="#FFFFFF"
+            />
+          </View>
+        </View>
+
+        <View style={styles.customerCardContent}>
+          <Text style={styles.customerVenueName}>
+            {venue.name}
+          </Text>
+
+          <View style={styles.locationRow}>
+            <Ionicons
+              name="location"
+              size={15}
+              color={C.teal}
+            />
+            <Text style={styles.venueLocation}>
+              {venue.city ||
+                venue.address ||
+                "Location not available"}
+            </Text>
+          </View>
+
+          {venue.description ? (
+            <Text
+              style={styles.customerDescription}
+              numberOfLines={2}
+            >
+              {venue.description}
+            </Text>
+          ) : null}
+
+          <View style={styles.customerBottomRow}>
+            <View style={styles.customerMetric}>
+              <Text style={styles.detailLabel}>
+                STARTING PRICE
+              </Text>
+              <Text style={styles.customerPrice}>
+                ₹
+                {formatPrice(
+                  venue.pricePerEvent ?? venue.price
+                )}
+              </Text>
+            </View>
+
+            <View style={styles.customerMetric}>
+              <Text style={styles.detailLabel}>CAPACITY</Text>
+              <Text style={styles.customerCapacity}>
+                {venue.capacity ?? "—"} guests
+              </Text>
+            </View>
+
+            <View style={styles.viewDetailsPill}>
+              <Text style={styles.viewDetailsText}>
+                Explore
+              </Text>
+              <Ionicons
+                name="arrow-forward"
+                size={14}
+                color="#FFFFFF"
+              />
+            </View>
+          </View>
+        </View>
+      </TouchableOpacity>
+    );
+  };
+
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor={C.bg} />
+      <StatusBar
+        barStyle="dark-content"
+        backgroundColor={C.bg}
+      />
 
-      <ScrollView
+      <FlatList
+        data={filteredVenues}
+        renderItem={renderCustomerVenue}
+        keyExtractor={(item) => item._id}
+        ListHeaderComponent={customerHeader}
+        ListEmptyComponent={
+          loading
+            ? renderLoading("Finding beautiful venues...")
+            : renderEmpty(
+                "No venues found",
+                "Try another venue name or city to discover more places.",
+                "search-outline"
+              )
+        }
         contentContainerStyle={styles.pageContent}
+        showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -820,174 +1244,44 @@ export default function HomeScreen() {
             tintColor={C.teal}
           />
         }
-      >
-        {renderHeader(
-          "Explore Venues",
-          `Welcome, ${user?.name || "Guest"}`,
-          "compass"
-        )}
-
-        {renderHero(
-          "MAKE EVERY MOMENT SPECIAL",
-          "Find your perfect event space.",
-          "Discover beautiful venues for weddings, celebrations and special occasions."
-        )}
-
-        <View style={styles.discoverHeading}>
-          <View>
-            <Text style={styles.sectionTitle}>Discover Venues</Text>
-            <Text style={styles.sectionSubtext}>
-              Find a place for your next celebration
-            </Text>
-          </View>
-
-          <View style={styles.discoverIcon}>
-            <Ionicons name="sparkles" size={20} color={C.amber} />
-          </View>
-        </View>
-
-        <View style={styles.searchContainer}>
-          <Ionicons name="search" size={21} color={C.teal} />
-
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Search venues or cities..."
-            placeholderTextColor="#999DA5"
-            value={search}
-            onChangeText={setSearch}
-          />
-
-          {search.length > 0 && (
-            <TouchableOpacity onPress={() => setSearch("")}>
-              <Ionicons name="close-circle" size={19} color={C.muted} />
-            </TouchableOpacity>
-          )}
-        </View>
-
-        {loading ? (
-          renderLoading("Finding beautiful venues...")
-        ) : filteredVenues.length === 0 ? (
-          renderEmpty(
-            "No venues found",
-            "Try another venue name or city to discover more places.",
-            "search-outline"
-          )
-        ) : (
-          filteredVenues.map((venue) => {
-            const coverImage = getImageUrl(venue.images?.[0]);
-
-            return (
-              <TouchableOpacity
-                key={venue._id}
-                style={styles.customerVenueCard}
-                activeOpacity={0.9}
-                onPress={() => router.push(`/venue/${venue._id}`)}
-              >
-                <View style={styles.customerImageWrap}>
-                  {coverImage ? (
-                    <Image
-                      source={{ uri: coverImage }}
-                      style={styles.customerLargeImage}
-                      resizeMode="cover"
-                    />
-                  ) : (
-                    <View style={styles.imageFallback}>
-                      <Ionicons
-                        name="business-outline"
-                        size={48}
-                        color={C.teal}
-                      />
-                      <Text style={styles.fallbackText}>
-                        Venue photo coming soon
-                      </Text>
-                    </View>
-                  )}
-
-                  <View style={styles.photoPill}>
-                    <Ionicons name="images-outline" size={13} color="#FFFFFF" />
-                    <Text style={styles.photoPillText}>
-                      {venue.images?.length || 0} photos
-                    </Text>
-                  </View>
-
-                  <View style={styles.imageSparkle}>
-                    <Ionicons name="sparkles" size={17} color="#FFFFFF" />
-                  </View>
-                </View>
-
-                <View style={styles.customerCardContent}>
-                  <Text style={styles.customerVenueName}>
-                    {venue.name}
-                  </Text>
-
-                  <View style={styles.locationRow}>
-                    <Ionicons name="location" size={15} color={C.teal} />
-                    <Text style={styles.venueLocation}>
-                      {venue.city || venue.address || "Location not available"}
-                    </Text>
-                  </View>
-
-                  {venue.description ? (
-                    <Text style={styles.customerDescription} numberOfLines={2}>
-                      {venue.description}
-                    </Text>
-                  ) : null}
-
-                  <View style={styles.customerBottomRow}>
-                    <View style={styles.customerMetric}>
-                      <Text style={styles.detailLabel}>STARTING PRICE</Text>
-                      <Text style={styles.customerPrice}>
-                        ₹{formatPrice(venue.pricePerEvent ?? venue.price)}
-                      </Text>
-                    </View>
-
-                    <View style={styles.customerMetric}>
-                      <Text style={styles.detailLabel}>CAPACITY</Text>
-                      <Text style={styles.customerCapacity}>
-                        {venue.capacity ?? "—"} guests
-                      </Text>
-                    </View>
-
-                    <View style={styles.viewDetailsPill}>
-                      <Text style={styles.viewDetailsText}>Explore</Text>
-                      <Ionicons name="arrow-forward" size={14} color="#FFFFFF" />
-                    </View>
-                  </View>
-                </View>
-              </TouchableOpacity>
-            );
-          })
-        )}
-      </ScrollView>
+        initialNumToRender={3}
+        maxToRenderPerBatch={3}
+        windowSize={5}
+        removeClippedSubviews={Platform.OS === "android"}
+        keyboardShouldPersistTaps="handled"
+      />
 
       {renderAssistant()}
     </View>
   );
 }
 
+// ---------------- STYLES ----------------
+
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: C.bg
+    backgroundColor: C.bg,
   },
   pageContent: {
     padding: 18,
-    paddingBottom: 120
+    paddingBottom: 120,
+    flexGrow: 1,
   },
   topHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 23
+    marginBottom: 23,
   },
   headerTextContainer: {
-    flex: 1
+    flex: 1,
   },
   brandRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 7,
-    marginBottom: 8
+    marginBottom: 8,
   },
   brandMark: {
     width: 21,
@@ -995,23 +1289,23 @@ const styles = StyleSheet.create({
     borderRadius: 7,
     backgroundColor: C.teal,
     alignItems: "center",
-    justifyContent: "center"
+    justifyContent: "center",
   },
   brand: {
     fontSize: 11,
     fontWeight: "900",
     letterSpacing: 2.3,
-    color: C.teal
+    color: C.teal,
   },
   pageHeading: {
     fontSize: 25,
     fontWeight: "900",
-    color: C.navy
+    color: C.navy,
   },
   mutedText: {
     fontSize: 12,
     color: C.muted,
-    marginTop: 6
+    marginTop: 6,
   },
   headerIcon: {
     width: 52,
@@ -1022,7 +1316,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     borderWidth: 1,
     borderColor: "#D3EEE9",
-    marginLeft: 12
+    marginLeft: 12,
   },
   heroCard: {
     backgroundColor: C.navy,
@@ -1030,7 +1324,7 @@ const styles = StyleSheet.create({
     padding: 22,
     marginBottom: 27,
     overflow: "hidden",
-    minHeight: 220
+    minHeight: 220,
   },
   heroSparkle: {
     width: 35,
@@ -1039,28 +1333,28 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(255,255,255,0.16)",
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 13
+    marginBottom: 13,
   },
   welcomeEyebrow: {
     color: "#9DE5D9",
     fontSize: 10,
     fontWeight: "900",
     letterSpacing: 1.5,
-    marginBottom: 11
+    marginBottom: 11,
   },
   welcomeTitle: {
     color: "#FFFFFF",
     fontSize: 24,
     fontWeight: "900",
     lineHeight: 31,
-    maxWidth: "90%"
+    maxWidth: "90%",
   },
   welcomeDescription: {
     color: "#D5E4EC",
     fontSize: 12,
     lineHeight: 19,
     marginTop: 9,
-    maxWidth: "95%"
+    maxWidth: "95%",
   },
   heroDecoration: {
     position: "absolute",
@@ -1068,7 +1362,7 @@ const styles = StyleSheet.create({
     bottom: 19,
     flexDirection: "row",
     gap: 12,
-    alignItems: "center"
+    alignItems: "center",
   },
   heroButton: {
     flexDirection: "row",
@@ -1079,40 +1373,40 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderRadius: 13,
     gap: 9,
-    marginTop: 18
+    marginTop: 18,
   },
   heroButtonText: {
     color: C.teal,
     fontWeight: "900",
-    fontSize: 12
+    fontSize: 12,
   },
   sectionHeadingRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 14
+    marginBottom: 14,
   },
   sectionTitle: {
     color: C.navy,
     fontSize: 18,
-    fontWeight: "900"
+    fontWeight: "900",
   },
   sectionCaption: {
     color: C.muted,
     fontSize: 9,
     fontWeight: "900",
-    letterSpacing: 1
+    letterSpacing: 1,
   },
   countPill: {
     backgroundColor: C.mint,
     paddingHorizontal: 11,
     paddingVertical: 7,
-    borderRadius: 20
+    borderRadius: 20,
   },
   countPillText: {
     color: C.teal,
     fontSize: 11,
-    fontWeight: "800"
+    fontWeight: "800",
   },
   managementCard: {
     flexDirection: "row",
@@ -1127,7 +1421,7 @@ const styles = StyleSheet.create({
     shadowColor: C.navy,
     shadowOpacity: 0.05,
     shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 }
+    shadowOffset: { width: 0, height: 4 },
   },
   managementIcon: {
     width: 53,
@@ -1136,23 +1430,23 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     marginRight: 13,
-    backgroundColor: C.mint
+    backgroundColor: C.mint,
   },
   blueIcon: {
-    backgroundColor: "#EAF5FF"
+    backgroundColor: "#EAF5FF",
   },
   managementText: {
-    flex: 1
+    flex: 1,
   },
   managementTitle: {
     color: C.navy,
     fontSize: 15,
-    fontWeight: "900"
+    fontWeight: "900",
   },
   managementDescription: {
     color: C.muted,
     fontSize: 11,
-    marginTop: 5
+    marginTop: 5,
   },
   arrowCircle: {
     width: 34,
@@ -1160,7 +1454,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: C.mint,
     alignItems: "center",
-    justifyContent: "center"
+    justifyContent: "center",
   },
   adminInfoCard: {
     flexDirection: "row",
@@ -1169,12 +1463,12 @@ const styles = StyleSheet.create({
     backgroundColor: "#E8F8F1",
     padding: 15,
     borderRadius: 15,
-    marginTop: 10
+    marginTop: 10,
   },
   adminInfoText: {
     color: "#237D5B",
     fontSize: 12,
-    fontWeight: "700"
+    fontWeight: "700",
   },
   ownerVenueCard: {
     backgroundColor: C.white,
@@ -1188,7 +1482,7 @@ const styles = StyleSheet.create({
     shadowColor: C.navy,
     shadowOpacity: 0.06,
     shadowRadius: 12,
-    shadowOffset: { width: 0, height: 5 }
+    shadowOffset: { width: 0, height: 5 },
   },
   ownerCoverWrap: {
     width: "100%",
@@ -1196,23 +1490,23 @@ const styles = StyleSheet.create({
     borderRadius: 17,
     overflow: "hidden",
     backgroundColor: C.mint,
-    position: "relative"
+    position: "relative",
   },
   ownerCoverImage: {
     width: "100%",
-    height: "100%"
+    height: "100%",
   },
   imageFallback: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: C.mint,
-    gap: 8
+    gap: 8,
   },
   fallbackText: {
     color: C.muted,
     fontSize: 11,
-    fontWeight: "600"
+    fontWeight: "600",
   },
   photoPill: {
     position: "absolute",
@@ -1224,12 +1518,12 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(16,42,67,0.78)",
     paddingHorizontal: 11,
     paddingVertical: 7,
-    borderRadius: 20
+    borderRadius: 20,
   },
   photoPillText: {
     color: "#FFFFFF",
     fontSize: 10,
-    fontWeight: "800"
+    fontWeight: "800",
   },
   statusBadge: {
     position: "absolute",
@@ -1237,63 +1531,63 @@ const styles = StyleSheet.create({
     right: 12,
     borderRadius: 9,
     paddingHorizontal: 10,
-    paddingVertical: 7
+    paddingVertical: 7,
   },
   pendingBadge: {
-    backgroundColor: "#FFF1D7"
+    backgroundColor: "#FFF1D7",
   },
   approvedBadge: {
-    backgroundColor: "#DDF7E9"
+    backgroundColor: "#DDF7E9",
   },
   rejectedBadge: {
-    backgroundColor: "#FFE4E6"
+    backgroundColor: "#FFE4E6",
   },
   statusText: {
     fontSize: 9,
-    fontWeight: "900"
+    fontWeight: "900",
   },
   pendingText: {
-    color: "#A76B0B"
+    color: "#A76B0B",
   },
   approvedText: {
-    color: "#168451"
+    color: "#168451",
   },
   rejectedText: {
-    color: "#C03445"
+    color: "#C03445",
   },
   ownerVenueContent: {
     paddingHorizontal: 5,
     paddingTop: 15,
-    paddingBottom: 5
+    paddingBottom: 5,
   },
   ownerVenueName: {
     color: C.navy,
     fontSize: 21,
     fontWeight: "900",
-    marginBottom: 5
+    marginBottom: 5,
   },
   locationRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    marginTop: 6
+    marginTop: 6,
   },
   venueLocation: {
     fontSize: 12,
     color: C.muted,
-    flexShrink: 1
+    flexShrink: 1,
   },
   fullAddress: {
     color: C.muted,
     fontSize: 11,
     lineHeight: 17,
     marginTop: 5,
-    marginLeft: 21
+    marginLeft: 21,
   },
   ownerMetricRow: {
     flexDirection: "row",
     gap: 10,
-    marginTop: 16
+    marginTop: 16,
   },
   ownerMetricCard: {
     flex: 1,
@@ -1301,11 +1595,11 @@ const styles = StyleSheet.create({
     padding: 12,
     borderWidth: 1,
     borderColor: "#DDEEEB",
-    backgroundColor: C.mint
+    backgroundColor: C.mint,
   },
   capacityCard: {
     backgroundColor: "#EAF5FF",
-    borderColor: "#DDEAF5"
+    borderColor: "#DDEAF5",
   },
   metricIcon: {
     width: 34,
@@ -1314,51 +1608,51 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 9,
-    backgroundColor: "#DDF7F2"
+    backgroundColor: "#DDF7F2",
   },
   capacityIcon: {
-    backgroundColor: "#D5EAFF"
+    backgroundColor: "#D5EAFF",
   },
   detailLabel: {
     color: C.muted,
     fontSize: 9,
     fontWeight: "800",
-    marginBottom: 5
+    marginBottom: 5,
   },
   ownerMetricPrice: {
     color: C.teal,
     fontSize: 20,
     fontWeight: "900",
-    marginTop: 3
+    marginTop: 3,
   },
   ownerMetricValue: {
     color: C.blue,
     fontSize: 20,
     fontWeight: "900",
-    marginTop: 3
+    marginTop: 3,
   },
   metricFootnote: {
     color: C.muted,
     fontSize: 10,
-    marginTop: 3
+    marginTop: 3,
   },
   descriptionPanel: {
     backgroundColor: "#F3F9FA",
     borderRadius: 13,
     padding: 13,
-    marginTop: 14
+    marginTop: 14,
   },
   descriptionHeading: {
     color: C.teal,
     fontSize: 9,
     fontWeight: "900",
-    letterSpacing: 1
+    letterSpacing: 1,
   },
   venueDescription: {
     fontSize: 12,
     color: C.muted,
     marginTop: 9,
-    lineHeight: 18
+    lineHeight: 18,
   },
   rejectionBox: {
     flexDirection: "row",
@@ -1367,24 +1661,24 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFF0F0",
     padding: 11,
     borderRadius: 11,
-    marginTop: 12
+    marginTop: 12,
   },
   rejectionText: {
     color: "#B42318",
     fontSize: 12,
     flex: 1,
-    lineHeight: 18
+    lineHeight: 18,
   },
   discoverHeading: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 14
+    marginBottom: 14,
   },
   sectionSubtext: {
     color: C.muted,
     fontSize: 11,
-    marginTop: 5
+    marginTop: 5,
   },
   discoverIcon: {
     width: 42,
@@ -1392,7 +1686,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     backgroundColor: "#FFF5E5",
     alignItems: "center",
-    justifyContent: "center"
+    justifyContent: "center",
   },
   searchContainer: {
     flexDirection: "row",
@@ -1404,13 +1698,13 @@ const styles = StyleSheet.create({
     height: 54,
     borderWidth: 1,
     borderColor: C.border,
-    elevation: 2
+    elevation: 2,
   },
   searchInput: {
     flex: 1,
     paddingHorizontal: 10,
     color: C.text,
-    fontSize: 13
+    fontSize: 13,
   },
   customerVenueCard: {
     backgroundColor: C.white,
@@ -1423,17 +1717,17 @@ const styles = StyleSheet.create({
     shadowColor: C.navy,
     shadowOpacity: 0.06,
     shadowRadius: 12,
-    shadowOffset: { width: 0, height: 5 }
+    shadowOffset: { width: 0, height: 5 },
   },
   customerImageWrap: {
     width: "100%",
     height: 220,
     backgroundColor: C.mint,
-    position: "relative"
+    position: "relative",
   },
   customerLargeImage: {
     width: "100%",
-    height: "100%"
+    height: "100%",
   },
   imageSparkle: {
     position: "absolute",
@@ -1444,22 +1738,22 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: "rgba(15,118,110,0.90)",
     alignItems: "center",
-    justifyContent: "center"
+    justifyContent: "center",
   },
   customerCardContent: {
-    padding: 15
+    padding: 15,
   },
   customerVenueName: {
     color: C.navy,
     fontSize: 20,
     fontWeight: "900",
-    marginBottom: 5
+    marginBottom: 5,
   },
   customerDescription: {
     color: C.muted,
     fontSize: 11,
     lineHeight: 18,
-    marginTop: 10
+    marginTop: 10,
   },
   customerBottomRow: {
     flexDirection: "row",
@@ -1469,22 +1763,22 @@ const styles = StyleSheet.create({
     borderTopColor: C.border,
     marginTop: 15,
     paddingTop: 13,
-    gap: 7
+    gap: 7,
   },
   customerMetric: {
-    flexShrink: 1
+    flexShrink: 1,
   },
   customerPrice: {
     color: C.teal,
     fontWeight: "900",
     fontSize: 14,
-    marginTop: 4
+    marginTop: 4,
   },
   customerCapacity: {
     color: C.navy,
     fontWeight: "900",
     fontSize: 12,
-    marginTop: 4
+    marginTop: 4,
   },
   viewDetailsPill: {
     flexDirection: "row",
@@ -1493,17 +1787,17 @@ const styles = StyleSheet.create({
     backgroundColor: C.teal,
     borderRadius: 11,
     paddingHorizontal: 10,
-    paddingVertical: 10
+    paddingVertical: 10,
   },
   viewDetailsText: {
     color: "#FFFFFF",
     fontSize: 10,
-    fontWeight: "900"
+    fontWeight: "900",
   },
   loadingBox: {
     padding: 35,
     alignItems: "center",
-    gap: 12
+    gap: 12,
   },
   emptyCard: {
     backgroundColor: C.white,
@@ -1512,7 +1806,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginTop: 5,
     borderWidth: 1,
-    borderColor: C.border
+    borderColor: C.border,
   },
   emptyIcon: {
     width: 67,
@@ -1521,19 +1815,19 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     justifyContent: "center",
     alignItems: "center",
-    marginBottom: 15
+    marginBottom: 15,
   },
   emptyTitle: {
     fontSize: 17,
     fontWeight: "900",
-    color: C.navy
+    color: C.navy,
   },
   emptyDescription: {
     textAlign: "center",
     color: C.muted,
     fontSize: 12,
     lineHeight: 19,
-    marginTop: 8
+    marginTop: 8,
   },
   primaryButton: {
     flexDirection: "row",
@@ -1543,12 +1837,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 17,
     paddingVertical: 12,
     borderRadius: 12,
-    marginTop: 17
+    marginTop: 17,
   },
   primaryButtonText: {
     color: "#FFFFFF",
     fontSize: 12,
-    fontWeight: "900"
+    fontWeight: "900",
   },
   aiButtonOuter: {
     position: "absolute",
@@ -1559,7 +1853,7 @@ const styles = StyleSheet.create({
     borderRadius: 23,
     backgroundColor: "rgba(15,118,110,0.16)",
     alignItems: "center",
-    justifyContent: "center"
+    justifyContent: "center",
   },
   aiFloatingButton: {
     width: 55,
@@ -1572,19 +1866,19 @@ const styles = StyleSheet.create({
     shadowColor: C.teal,
     shadowOpacity: 0.35,
     shadowRadius: 10,
-    shadowOffset: { width: 0, height: 5 }
+    shadowOffset: { width: 0, height: 5 },
   },
   modalBackground: {
     flex: 1,
     backgroundColor: "rgba(10,30,45,0.58)",
-    justifyContent: "flex-end"
+    justifyContent: "flex-end",
   },
   chatContainer: {
     height: "84%",
     backgroundColor: "#F4F8FA",
     borderTopLeftRadius: 27,
     borderTopRightRadius: 27,
-    overflow: "hidden"
+    overflow: "hidden",
   },
   chatHeader: {
     backgroundColor: C.navy,
@@ -1592,7 +1886,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    overflow: "hidden"
+    overflow: "hidden",
   },
   chatHeaderDecor: {
     position: "absolute",
@@ -1601,12 +1895,12 @@ const styles = StyleSheet.create({
     width: 145,
     height: 145,
     borderRadius: 75,
-    backgroundColor: "rgba(15,118,110,0.38)"
+    backgroundColor: "rgba(15,118,110,0.38)",
   },
   chatHeaderLeft: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12
+    gap: 12,
   },
   chatAvatar: {
     width: 45,
@@ -1614,53 +1908,53 @@ const styles = StyleSheet.create({
     backgroundColor: C.teal,
     borderRadius: 15,
     alignItems: "center",
-    justifyContent: "center"
+    justifyContent: "center",
   },
   chatTitle: {
     color: "#FFFFFF",
     fontSize: 15,
-    fontWeight: "900"
+    fontWeight: "900",
   },
   chatSubtitle: {
     color: "#A8E6D8",
     fontSize: 10,
-    marginTop: 5
+    marginTop: 5,
   },
   closeButton: {
-    padding: 7
+    padding: 7,
   },
   chatMessages: {
-    flex: 1
+    flex: 1,
   },
   chatMessagesContent: {
     padding: 16,
-    paddingBottom: 25
+    paddingBottom: 25,
   },
   messageBubble: {
     maxWidth: "88%",
     padding: 13,
     borderRadius: 16,
-    marginBottom: 12
+    marginBottom: 12,
   },
   assistantMessage: {
     alignSelf: "flex-start",
     backgroundColor: "#FFFFFF",
     borderBottomLeftRadius: 4,
     borderWidth: 1,
-    borderColor: C.border
+    borderColor: C.border,
   },
   userMessage: {
     alignSelf: "flex-end",
     backgroundColor: C.teal,
-    borderBottomRightRadius: 4
+    borderBottomRightRadius: 4,
   },
   messageText: {
     color: C.text,
     fontSize: 13,
-    lineHeight: 20
+    lineHeight: 20,
   },
   userMessageText: {
-    color: "#FFFFFF"
+    color: "#FFFFFF",
   },
   quickQuestionLabel: {
     color: C.muted,
@@ -1668,7 +1962,7 @@ const styles = StyleSheet.create({
     fontWeight: "900",
     letterSpacing: 1,
     marginTop: 10,
-    marginBottom: 10
+    marginBottom: 10,
   },
   quickQuestion: {
     backgroundColor: "#FFFFFF",
@@ -1679,12 +1973,12 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
     borderWidth: 1,
-    borderColor: C.border
+    borderColor: C.border,
   },
   quickQuestionText: {
     color: C.text,
     fontSize: 12,
-    fontWeight: "700"
+    fontWeight: "700",
   },
   chatInputRow: {
     flexDirection: "row",
@@ -1693,7 +1987,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFFFF",
     gap: 9,
     borderTopWidth: 1,
-    borderTopColor: C.border
+    borderTopColor: C.border,
   },
   chatInput: {
     flex: 1,
@@ -1702,7 +1996,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 15,
     height: 47,
     color: C.text,
-    fontSize: 13
+    fontSize: 13,
   },
   sendButton: {
     height: 46,
@@ -1710,6 +2004,6 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     backgroundColor: C.teal,
     justifyContent: "center",
-    alignItems: "center"
-  }
+    alignItems: "center",
+  },
 });

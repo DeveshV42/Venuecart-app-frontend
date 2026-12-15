@@ -1,11 +1,11 @@
-
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
 import { fetch as expoFetch } from "expo/fetch";
 
-const API_URL =
+const API_URL = (
   process.env.EXPO_PUBLIC_API_URL ||
-  "http://localhost:5000/api";
+  "https://venuecart-app-backend.vercel.app/api"
+).replace(/\/+$/, "");
 
 export async function apiRequest(
   endpoint: string,
@@ -21,6 +21,7 @@ export async function apiRequest(
     ...(options.headers as Record<string, string> || {}),
   };
 
+  // FormData: Let fetch automatically set multipart boundary.
   if (isFormData) {
     delete headers["Content-Type"];
     delete headers["content-type"];
@@ -28,13 +29,14 @@ export async function apiRequest(
     headers["Content-Type"] = "application/json";
   }
 
+  // Authentication
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
 
   let requestBody = options.body;
 
-  // Convert JavaScript objects into JSON strings.
+  // Convert objects to JSON, but never stringify FormData.
   if (
     requestBody &&
     !isFormData &&
@@ -46,30 +48,57 @@ export async function apiRequest(
   const fetchFunction =
     Platform.OS === "web" ? fetch : expoFetch;
 
-  const response = await fetchFunction(
-    `${API_URL}${endpoint}`,
-    {
+  const cleanEndpoint = endpoint.startsWith("/")
+    ? endpoint
+    : `/${endpoint}`;
+
+  const url = `${API_URL}${cleanEndpoint}`;
+
+  let response: Response;
+
+  try {
+    response = await fetchFunction(url, {
       ...options,
       headers,
       body: requestBody,
-    }
-  );
+    });
+  } catch (error: any) {
+    console.error("NETWORK ERROR:", error);
 
-  const data = await response.json().catch(() => ({}));
+    throw new Error(
+      error?.message ||
+      "Unable to connect to server. Please check your internet connection."
+    );
+  }
+
+  const responseText = await response.text();
+
+  let data: any = {};
+
+  try {
+    data = responseText
+      ? JSON.parse(responseText)
+      : {};
+  } catch {
+    data = {
+      message: responseText || "Invalid server response.",
+    };
+  }
 
   if (!response.ok) {
-    console.log("API ERROR:", {
-      endpoint,
+    console.error("API ERROR:", {
+      endpoint: cleanEndpoint,
       status: response.status,
       response: data,
     });
 
     throw new Error(
-      data.message ||
-      data.error ||
-      `Request failed: ${response.status}`
+      data?.message ||
+      data?.error ||
+      `Request failed with status ${response.status}`
     );
   }
 
   return data;
 }
+

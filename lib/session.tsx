@@ -65,7 +65,10 @@ export function SessionProvider({
             USER_KEY
           ]);
 
-          if (mounted) setUser(null);
+          if (mounted) {
+            setUser(null);
+          }
+
           return;
         }
 
@@ -74,14 +77,19 @@ export function SessionProvider({
         if (
           !parsedUser ||
           !parsedUser.email ||
-          !parsedUser.role
+          !["customer", "owner", "admin"].includes(
+            parsedUser.role
+          )
         ) {
           await AsyncStorage.multiRemove([
             TOKEN_KEY,
             USER_KEY
           ]);
 
-          if (mounted) setUser(null);
+          if (mounted) {
+            setUser(null);
+          }
+
           return;
         }
 
@@ -97,10 +105,14 @@ export function SessionProvider({
           USER_KEY
         ]);
 
-        if (mounted) setUser(null);
+        if (mounted) {
+          setUser(null);
+        }
 
       } finally {
-        if (mounted) setLoading(false);
+        if (mounted) {
+          setLoading(false);
+        }
       }
     }
 
@@ -159,7 +171,6 @@ export function SessionProvider({
 
       await saveSession(data);
 
-      // Remove previous navigation history
       router.replace("/");
 
     } catch (error: any) {
@@ -199,17 +210,14 @@ export function SessionProvider({
   // Logout
   async function logout() {
     try {
-      // Remove saved login information
       await AsyncStorage.multiRemove([
         TOKEN_KEY,
         USER_KEY
       ]);
 
-      // Clear current user
       setUser(null);
 
-      // Replace current screen with login screen
-      router.dismissAll();
+      // Replace login screen without dismissAll
       router.replace("/login");
 
     } catch (error) {
