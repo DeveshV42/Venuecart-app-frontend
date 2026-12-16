@@ -34,6 +34,7 @@ export default function DatabaseManagement() {
   const [refreshing, setRefreshing] = useState(false);
   const [processingId, setProcessingId] = useState("");
   const [error, setError] = useState("");
+  const [loadedTabs, setLoadedTabs] = useState<Record<TabType, boolean>>({ users: false, venues: false, bookings: false });
 
   const [modalVisible, setModalVisible] = useState(false);
   const [modalMode, setModalMode] = useState<ModalMode>("details");
@@ -53,34 +54,38 @@ export default function DatabaseManagement() {
 
   // LOAD DATABASE
 
-  const loadDatabase = useCallback(async (refresh = false) => {
+  const loadDatabase = useCallback(async (refresh = false, tab: TabType = activeTab) => {
     try {
       if (refresh) setRefreshing(true);
       else setLoading(true);
-
       setError("");
 
-      const [usersData, venuesData, bookingsData] = await Promise.all([
-        apiRequest("/admin/users"),
-        apiRequest("/admin/venues?status=all"),
-        apiRequest("/admin/bookings"),
-      ]);
+      // Load only the selected collection. Other tabs are fetched on demand.
+      if (!refresh && loadedTabs[tab]) return;
 
-      setUsers(getArray(usersData, "users"));
-      setVenues(getArray(venuesData, "venues"));
-      setBookings(getArray(bookingsData, "bookings"));
+      if (tab === "users") {
+        const data = await apiRequest("/admin/users");
+        setUsers(getArray(data, "users"));
+      } else if (tab === "venues") {
+        const data = await apiRequest("/admin/venues?status=all");
+        setVenues(getArray(data, "venues"));
+      } else {
+        const data = await apiRequest("/admin/bookings");
+        setBookings(getArray(data, "bookings"));
+      }
+      setLoadedTabs((previous) => ({ ...previous, [tab]: true }));
     } catch (err: any) {
-      console.log("Database error:", err);
+      console.warn("Database error:", err?.message || err);
       setError(err?.message || "Database load nahi ho paya.");
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [activeTab, loadedTabs]);
 
   useEffect(() => {
-    loadDatabase();
-  }, [loadDatabase]);
+    loadDatabase(false, activeTab);
+  }, [activeTab]);
 
   // MODALS
 
@@ -1287,19 +1292,19 @@ export default function DatabaseManagement() {
       key: "users",
       label: "Users",
       icon: "people-outline",
-      count: users.length,
+      count: loadedTabs.users ? users.length : 0,
     },
     {
       key: "venues",
       label: "Venues",
       icon: "business-outline",
-      count: venues.length,
+      count: loadedTabs.venues ? venues.length : 0,
     },
     {
       key: "bookings",
       label: "Bookings",
       icon: "calendar-outline",
-      count: bookings.length,
+      count: loadedTabs.bookings ? bookings.length : 0,
     },
   ];
 
@@ -1355,19 +1360,19 @@ export default function DatabaseManagement() {
         <View style={styles.summaryRow}>
           <View style={styles.summaryCard}>
             <Ionicons name="people" size={22} color="#0F766E" />
-            <Text style={styles.summaryNumber}>{users.length}</Text>
+            <Text style={styles.summaryNumber}>{loadedTabs.users ? users.length : "—"}</Text>
             <Text style={styles.summaryLabel}>Users</Text>
           </View>
 
           <View style={styles.summaryCard}>
             <Ionicons name="business" size={22} color="#0369A1" />
-            <Text style={styles.summaryNumber}>{venues.length}</Text>
+            <Text style={styles.summaryNumber}>{loadedTabs.venues ? venues.length : "—"}</Text>
             <Text style={styles.summaryLabel}>Venues</Text>
           </View>
 
           <View style={styles.summaryCard}>
             <Ionicons name="calendar" size={22} color="#7E22CE" />
-            <Text style={styles.summaryNumber}>{bookings.length}</Text>
+            <Text style={styles.summaryNumber}>{loadedTabs.bookings ? bookings.length : "—"}</Text>
             <Text style={styles.summaryLabel}>Bookings</Text>
           </View>
         </View>

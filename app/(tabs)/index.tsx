@@ -23,7 +23,6 @@ import {
   Platform,
   StatusBar,
   Image,
-  Animated,
 } from "react-native";
 
 import { router, useFocusEffect } from "expo-router";
@@ -62,13 +61,12 @@ const C = {
   amber: "#D99116",
   green: "#16845B",
   red: "#D94B58",
-  bg: "#F4F8FA",
+  bg: "#F0F7F8",
   white: "#FFFFFF",
   text: "#243B53",
   muted: "#8293A5",
-  border: "#E3EBEF",
+  border: "#DCE9E9",
 };
-
 // Static icon: avoids continuous background animation.
 function AnimatedIcon({
   name,
@@ -118,7 +116,6 @@ export default function HomeScreen() {
   const [assistantVisible, setAssistantVisible] = useState(false);
   const [chatInput, setChatInput] = useState("");
 
-  const pulse = useRef(new Animated.Value(1)).current;
 
   // Prevent unnecessary API calls when returning to this screen.
   const lastFetchRef = useRef(0);
@@ -144,26 +141,6 @@ export default function HomeScreen() {
     };
   }, []);
 
-  useEffect(() => {
-    const animation = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, {
-          toValue: 1.08,
-          duration: 1000,
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulse, {
-          toValue: 1,
-          duration: 1000,
-          useNativeDriver: true,
-        }),
-      ])
-    );
-
-    animation.start();
-
-    return () => animation.stop();
-  }, [pulse]);
 
   const getVenueList = (data: any): Venue[] => {
     if (Array.isArray(data)) return data;
@@ -201,7 +178,7 @@ export default function HomeScreen() {
       const cacheIsFresh =
         Date.now() - lastFetchRef.current < 30000;
 
-      if (!refresh && cacheIsFresh && venues.length > 0) {
+      if (!refresh && cacheIsFresh) {
         setLoading(false);
         return;
       }
@@ -405,12 +382,7 @@ export default function HomeScreen() {
 
   const renderAssistant = () => (
     <>
-      <Animated.View
-        style={[
-          styles.aiButtonOuter,
-          { transform: [{ scale: pulse }] },
-        ]}
-      >
+      <View style={styles.aiButtonOuter}>
         <TouchableOpacity
           style={styles.aiFloatingButton}
           activeOpacity={0.85}
@@ -418,7 +390,7 @@ export default function HomeScreen() {
         >
           <Ionicons name="sparkles" size={27} color="#FFFFFF" />
         </TouchableOpacity>
-      </Animated.View>
+      </View>
 
       <Modal
         visible={assistantVisible}
@@ -1263,11 +1235,11 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: C.bg,
   },
-  pageContent: {
-    padding: 18,
-    paddingBottom: 120,
-    flexGrow: 1,
-  },
+ pageContent: {
+  padding: 18,
+  paddingBottom: 35,
+  flexGrow: 1,
+},
   topHeader: {
     flexDirection: "row",
     justifyContent: "space-between",

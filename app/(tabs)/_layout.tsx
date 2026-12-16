@@ -4,9 +4,12 @@ import {
   Animated,
   Easing,
   StyleSheet,
+  Platform,
 } from "react-native";
+
 import { Tabs } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 type TabIconProps = {
   name: keyof typeof Ionicons.glyphMap;
@@ -14,7 +17,11 @@ type TabIconProps = {
   color: string;
 };
 
-function AnimatedTabIcon({ name, focused, color }: TabIconProps) {
+function AnimatedTabIcon({
+  name,
+  focused,
+  color,
+}: TabIconProps) {
   const scale = useRef(new Animated.Value(1)).current;
   const rotate = useRef(new Animated.Value(0)).current;
 
@@ -31,16 +38,16 @@ function AnimatedTabIcon({ name, focused, color }: TabIconProps) {
       Animated.sequence([
         Animated.parallel([
           Animated.timing(scale, {
-            toValue: 1.15,
+            toValue: 1.12,
             duration: 650,
             easing: Easing.inOut(Easing.ease),
-            useNativeDriver: false,
+            useNativeDriver: true,
           }),
           Animated.timing(rotate, {
             toValue: 1,
             duration: 650,
             easing: Easing.inOut(Easing.ease),
-            useNativeDriver: false,
+            useNativeDriver: true,
           }),
         ]),
         Animated.parallel([
@@ -48,19 +55,20 @@ function AnimatedTabIcon({ name, focused, color }: TabIconProps) {
             toValue: 1,
             duration: 650,
             easing: Easing.inOut(Easing.ease),
-            useNativeDriver: false,
+            useNativeDriver: true,
           }),
           Animated.timing(rotate, {
             toValue: 0,
             duration: 650,
             easing: Easing.inOut(Easing.ease),
-            useNativeDriver: false,
+            useNativeDriver: true,
           }),
         ]),
       ])
     );
 
     animation.start();
+
     return () => animation.stop();
   }, [focused, scale, rotate]);
 
@@ -84,25 +92,54 @@ function AnimatedTabIcon({ name, focused, color }: TabIconProps) {
 }
 
 export default function TabLayout() {
+  const insets = useSafeAreaInsets();
+
+  const bottomInset =
+    Platform.OS === "android"
+      ? Math.max(insets.bottom, 8)
+      : insets.bottom;
+
+  const tabBarHeight = 62 + bottomInset;
+
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
+
         tabBarActiveTintColor: "#0F766E",
         tabBarInactiveTintColor: "#94A3B8",
+
+        tabBarHideOnKeyboard: true,
+
+        sceneStyle: {
+          backgroundColor: "#F0F7F8",
+        },
+
         tabBarStyle: {
-          height: 70,
-          paddingTop: 9,
-          paddingBottom: 10,
+          height: tabBarHeight,
+          paddingTop: 8,
+          paddingBottom: bottomInset,
           backgroundColor: "#FFFFFF",
           borderTopWidth: 1,
-          borderTopColor: "#E2E8F0",
-          elevation: 10,
+          borderTopColor: "#DCE9E9",
+          elevation: 12,
+          shadowColor: "#102A43",
+          shadowOpacity: 0.08,
+          shadowRadius: 10,
+          shadowOffset: {
+            width: 0,
+            height: -4,
+          },
         },
+
         tabBarLabelStyle: {
           fontSize: 11,
           fontWeight: "700",
           marginTop: 3,
+        },
+
+        tabBarItemStyle: {
+          paddingVertical: 2,
         },
       }}
     >
@@ -140,7 +177,11 @@ export default function TabLayout() {
           title: "Account",
           tabBarIcon: ({ color, focused }) => (
             <AnimatedTabIcon
-              name={focused ? "person-circle" : "person-circle-outline"}
+              name={
+                focused
+                  ? "person-circle"
+                  : "person-circle-outline"
+              }
               color={color}
               focused={focused}
             />
@@ -148,7 +189,6 @@ export default function TabLayout() {
         }}
       />
 
-      {/* Profile screen accessible through My Profile, but hidden from tab bar */}
       <Tabs.Screen
         name="profile"
         options={{
