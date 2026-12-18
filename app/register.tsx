@@ -11,9 +11,9 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
-  StatusBar,
   ImageBackground,
 } from "react-native";
+import { StatusBar } from "expo-status-bar";
 
 import { Link, router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -104,11 +104,7 @@ export default function RegisterScreen() {
       style={styles.background}
       resizeMode="cover"
     >
-      <StatusBar
-        barStyle="light-content"
-        backgroundColor={COLORS.navy}
-        translucent={false}
-      />
+     <StatusBar style="light" />
 
       <View style={styles.overlay} />
 
@@ -490,10 +486,10 @@ const styles = StyleSheet.create({
     flex: 1,
   },
 
-  overlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: "rgba(8, 31, 48, 0.79)",
-  },
+ overlay: {
+  ...StyleSheet.absoluteFill,
+  backgroundColor: "rgba(8, 31, 48, 0.79)",
+},
 
   scrollContent: {
     flexGrow: 1,

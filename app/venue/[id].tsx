@@ -10,9 +10,9 @@ import {
   Alert,
   Image,
   Dimensions,
-  StatusBar,
   Modal,
 } from "react-native";
+import { StatusBar } from "expo-status-bar";
 import { useLocalSearchParams, router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { apiRequest } from "../../lib/api";
@@ -98,7 +98,7 @@ export default function VenueDetails() {
   if (loading) {
     return (
       <View style={styles.center}>
-        <StatusBar barStyle="dark-content" backgroundColor={COLORS.background} />
+      <StatusBar style="light" />
         <ActivityIndicator size="large" color={COLORS.teal} />
         <Text style={styles.loadingText}>Loading venue details...</Text>
       </View>
@@ -108,7 +108,7 @@ export default function VenueDetails() {
   if (!venue) {
     return (
       <View style={styles.center}>
-        <StatusBar barStyle="dark-content" backgroundColor={COLORS.background} />
+      <StatusBar style="light" />
         <View style={styles.emptyIcon}>
           <Ionicons name="business-outline" size={42} color={COLORS.teal} />
         </View>
@@ -141,7 +141,7 @@ export default function VenueDetails() {
 
   return (
     <View style={styles.screen}>
-      <StatusBar barStyle="light-content" backgroundColor={COLORS.navy} />
+    <StatusBar style="light" />
 
       <ScrollView
         showsVerticalScrollIndicator={false}
@@ -548,10 +548,10 @@ const styles = StyleSheet.create({
     color: "#D5E5E8",
     marginTop: 5,
   },
-  imageOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: "rgba(8,30,45,0.18)",
-  },
+ imageOverlay: {
+  ...StyleSheet.absoluteFill,
+  backgroundColor: "rgba(8,30,45,0.18)",
+},
   backButton: {
     position: "absolute",
     top: 48,

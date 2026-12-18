@@ -21,14 +21,14 @@ import {
   Modal,
   KeyboardAvoidingView,
   Platform,
-  StatusBar,
   Image,
 } from "react-native";
-
+import { StatusBar } from "expo-status-bar";
 import { router, useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { apiRequest } from "../../lib/api";
 import { useSession } from "../../lib/session";
+import { connectSocket } from "../../lib/socket";
 
 type Venue = {
   _id: string;
@@ -67,7 +67,7 @@ const C = {
   muted: "#8293A5",
   border: "#DCE9E9",
 };
-// Static icon: avoids continuous background animation.
+
 function AnimatedIcon({
   name,
   color = C.teal,
@@ -116,12 +116,18 @@ export default function HomeScreen() {
   const [assistantVisible, setAssistantVisible] = useState(false);
   const [chatInput, setChatInput] = useState("");
 
-
-  // Prevent unnecessary API calls when returning to this screen.
-  const lastFetchRef = useRef(0);
   const requestRef = useRef(false);
+  const pendingRefreshRef = useRef(false);
   const mountedRef = useRef(true);
-  const currentRoleRef = useRef(user?.role);
+  const hasLoadedRef = useRef(false);
+
+  const currentRoleRef = useRef<
+    "customer" | "owner" | "admin" | undefined
+  >(user?.role || undefined);
+
+  const loadVenuesRef = useRef<
+    (role: string, refresh?: boolean) => Promise<void>
+  >(async () => {});
 
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
@@ -141,7 +147,6 @@ export default function HomeScreen() {
     };
   }, []);
 
-
   const getVenueList = (data: any): Venue[] => {
     if (Array.isArray(data)) return data;
     if (Array.isArray(data?.venues)) return data.venues;
@@ -149,7 +154,6 @@ export default function HomeScreen() {
     return [];
   };
 
-  // Keep duplicate filtering, but use the venue ID as the primary identity.
   const removeDuplicateVenues = (list: Venue[]): Venue[] => {
     const unique = new Map<string, Venue>();
 
@@ -164,31 +168,26 @@ export default function HomeScreen() {
     return Array.from(unique.values());
   };
 
+  // No time-based cache. Every requested refresh fetches the latest API data.
   const loadVenues = useCallback(
     async (role: string, refresh = false) => {
       if (role !== "owner" && role !== "customer") {
-        setLoading(false);
+        if (mountedRef.current) setLoading(false);
         return;
       }
 
-      // Avoid duplicate requests.
-      if (requestRef.current) return;
-
-      // Reuse recently loaded data when returning to Home.
-      const cacheIsFresh =
-        Date.now() - lastFetchRef.current < 30000;
-
-      if (!refresh && cacheIsFresh) {
-        setLoading(false);
+      // If a request is already running, queue one more refresh.
+      if (requestRef.current) {
+        if (refresh) pendingRefreshRef.current = true;
         return;
       }
 
       requestRef.current = true;
 
       if (refresh) {
-        setRefreshing(true);
-      } else if (venues.length === 0) {
-        setLoading(true);
+        if (mountedRef.current) setRefreshing(true);
+      } else if (!hasLoadedRef.current) {
+        if (mountedRef.current) setLoading(true);
       }
 
       try {
@@ -200,10 +199,13 @@ export default function HomeScreen() {
 
         if (mountedRef.current) {
           setVenues(list);
-          lastFetchRef.current = Date.now();
+          hasLoadedRef.current = true;
         }
 
-        console.log(`${role.toUpperCase()} VENUES:`, list.length);
+        console.log(
+          `${role.toUpperCase()} VENUES UPDATED:`,
+          list.length
+        );
       } catch (error: any) {
         console.error(`${role.toUpperCase()} VENUES ERROR:`, error);
 
@@ -220,10 +222,21 @@ export default function HomeScreen() {
           setLoading(false);
           setRefreshing(false);
         }
+
+        // Do not lose a realtime event received during an API request.
+        if (pendingRefreshRef.current) {
+          pendingRefreshRef.current = false;
+
+          if (mountedRef.current) {
+            void loadVenuesRef.current(role, true);
+          }
+        }
       }
     },
-    [venues.length]
+    []
   );
+
+  loadVenuesRef.current = loadVenues;
 
   const loadOwnerVenues = useCallback(
     (refresh = false) => loadVenues("owner", refresh),
@@ -235,25 +248,101 @@ export default function HomeScreen() {
     [loadVenues]
   );
 
+  // Fetch latest venues whenever this screen comes into focus.
   useFocusEffect(
     useCallback(() => {
       const role = user?.role || "";
 
       if (currentRoleRef.current !== role) {
-        lastFetchRef.current = 0;
-        currentRoleRef.current = role;
+        currentRoleRef.current =
+          role === "customer" || role === "owner" || role === "admin"
+            ? role
+            : undefined;
+
+        hasLoadedRef.current = false;
+        pendingRefreshRef.current = false;
         setVenues([]);
       }
 
       if (role === "owner") {
-        loadOwnerVenues();
+        void loadOwnerVenues(true);
       } else if (role === "customer") {
-        loadPublicVenues();
+        void loadPublicVenues(true);
       } else {
         setLoading(false);
       }
     }, [user?.role, loadOwnerVenues, loadPublicVenues])
   );
+
+  // Realtime venue updates through Socket.IO.
+  useEffect(() => {
+    let active = true;
+    let attachedSocket: Awaited<
+      ReturnType<typeof connectSocket>
+    > = null;
+
+    const role = user?.role;
+
+    if (role !== "owner" && role !== "customer") {
+      return;
+    }
+
+    const refreshVenues = () => {
+      if (!active || !mountedRef.current) return;
+
+      if (role === "owner") {
+        void loadOwnerVenues(true);
+      } else {
+        void loadPublicVenues(true);
+      }
+    };
+
+    const handleVenueEvent = (data: any) => {
+      console.log("VENUE REALTIME EVENT:", data);
+      refreshVenues();
+    };
+
+    const setupSocket = async () => {
+      try {
+        const connectedSocket = await connectSocket();
+
+        if (!active || !connectedSocket) return;
+
+        attachedSocket = connectedSocket;
+
+        connectedSocket.on("connect", refreshVenues);
+        connectedSocket.on("venue:created", handleVenueEvent);
+        connectedSocket.on("venue:updated", handleVenueEvent);
+        connectedSocket.on("venue:approved", handleVenueEvent);
+        connectedSocket.on("venue:rejected", handleVenueEvent);
+        connectedSocket.on("venue:deleted", handleVenueEvent);
+
+        if (connectedSocket.connected) {
+          refreshVenues();
+        }
+      } catch (error: any) {
+        console.error(
+          "Venue realtime setup failed:",
+          error?.message || error
+        );
+      }
+    };
+
+    void setupSocket();
+
+    return () => {
+      active = false;
+
+      if (attachedSocket) {
+        attachedSocket.off("connect", refreshVenues);
+        attachedSocket.off("venue:created", handleVenueEvent);
+        attachedSocket.off("venue:updated", handleVenueEvent);
+        attachedSocket.off("venue:approved", handleVenueEvent);
+        attachedSocket.off("venue:rejected", handleVenueEvent);
+        attachedSocket.off("venue:deleted", handleVenueEvent);
+      }
+    };
+  }, [user?.role, loadOwnerVenues, loadPublicVenues]);
 
   const filteredVenues = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -342,7 +431,7 @@ export default function HomeScreen() {
     }
 
     if (q.includes("duplicate") || q.includes("repeated")) {
-      return "Pull down to refresh. The dashboard displays each venue ID only once.";
+      return "Venuecart automatically updates venue listings when realtime updates are received. You can also pull down to refresh manually.";
     }
 
     if (
@@ -612,10 +701,7 @@ export default function HomeScreen() {
   if (user?.role === "admin") {
     return (
       <View style={styles.container}>
-        <StatusBar
-          barStyle="dark-content"
-          backgroundColor={C.bg}
-        />
+        <StatusBar style="dark" />
 
         <ScrollView
           contentContainerStyle={styles.pageContent}
@@ -948,10 +1034,7 @@ export default function HomeScreen() {
 
     return (
       <View style={styles.container}>
-        <StatusBar
-          barStyle="dark-content"
-          backgroundColor={C.bg}
-        />
+        <StatusBar style="dark" />
 
         <FlatList
           data={venues}
@@ -1002,7 +1085,6 @@ export default function HomeScreen() {
   }
 
   // ---------------- CUSTOMER DASHBOARD ----------------
-
   const customerHeader = (
     <View>
       {renderHeader(
@@ -1187,10 +1269,7 @@ export default function HomeScreen() {
 
   return (
     <View style={styles.container}>
-      <StatusBar
-        barStyle="dark-content"
-        backgroundColor={C.bg}
-      />
+      <StatusBar style="dark" />
 
       <FlatList
         data={filteredVenues}
@@ -1235,11 +1314,11 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: C.bg,
   },
- pageContent: {
-  padding: 18,
-  paddingBottom: 35,
-  flexGrow: 1,
-},
+  pageContent: {
+    padding: 18,
+    paddingBottom: 35,
+    flexGrow: 1,
+  },
   topHeader: {
     flexDirection: "row",
     justifyContent: "space-between",

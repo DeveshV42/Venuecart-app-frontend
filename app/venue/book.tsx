@@ -10,12 +10,12 @@ import {
   Alert,
   ScrollView,
   ActivityIndicator,
-  StatusBar,
   Modal,
   Animated,
   KeyboardAvoidingView,
   Platform,
 } from "react-native";
+import { StatusBar } from "expo-status-bar";
 
 import DateTimePicker from "@react-native-community/datetimepicker";
 import { useLocalSearchParams, router } from "expo-router";
@@ -422,11 +422,7 @@ export default function BookingScreen() {
       style={styles.container}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <StatusBar
-        backgroundColor={C.navy}
-        barStyle="light-content"
-      />
-
+     <StatusBar style="light" />
       {/* HEADER */}
      <View style={styles.header}>
   <TouchableOpacity

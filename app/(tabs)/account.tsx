@@ -1,3 +1,4 @@
+
 import React from "react";
 import {
   View,
@@ -6,9 +7,9 @@ import {
   StyleSheet,
   Alert,
   ScrollView,
-  StatusBar,
   Platform,
 } from "react-native";
+import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -121,11 +122,7 @@ export default function AccountScreen() {
       style={styles.container}
       edges={["top", "left", "right"]}
     >
-      <StatusBar
-        barStyle="light-content"
-        backgroundColor={C.navy}
-        translucent={false}
-      />
+      <StatusBar style="light" />
 
       <ScrollView
         style={styles.scrollView}
@@ -133,7 +130,6 @@ export default function AccountScreen() {
         showsVerticalScrollIndicator
         bounces
       >
-        {/* Header */}
         <View style={styles.header}>
           <View>
             <Text style={styles.eyebrow}>VENUECART</Text>
@@ -152,7 +148,6 @@ export default function AccountScreen() {
           </View>
         </View>
 
-        {/* Profile Card */}
         <View style={styles.profileCard}>
           <View style={styles.profileTop}>
             <View style={styles.avatarContainer}>
@@ -205,7 +200,6 @@ export default function AccountScreen() {
           </View>
         </View>
 
-        {/* Account Section */}
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>Account Settings</Text>
           <Text style={styles.sectionSubtitle}>
@@ -253,7 +247,6 @@ export default function AccountScreen() {
           ))}
         </View>
 
-        {/* Logout */}
         <TouchableOpacity
           style={styles.logoutButton}
           onPress={handleLogout}
@@ -279,7 +272,6 @@ export default function AccountScreen() {
           />
         </TouchableOpacity>
 
-        {/* Footer */}
         <View style={styles.footer}>
           <View style={styles.footerLogo}>
             <Ionicons

@@ -11,10 +11,10 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
-  StatusBar,
   ImageBackground,
   Linking,
 } from "react-native";
+import { StatusBar } from "expo-status-bar";
 
 import { Link, router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -81,11 +81,7 @@ export default function LoginScreen() {
       style={styles.background}
       resizeMode="cover"
     >
-      <StatusBar
-        barStyle="light-content"
-        backgroundColor={COLORS.navy}
-        translucent={false}
-      />
+    <StatusBar style="light" />
 
       <View style={styles.overlay} />
 
@@ -346,10 +342,10 @@ const styles = StyleSheet.create({
     flex: 1,
   },
 
-  overlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: "rgba(8, 31, 48, 0.78)",
-  },
+ overlay: {
+  ...StyleSheet.absoluteFill,
+  backgroundColor: "rgba(8, 31, 48, 0.78)",
+},
 
   scrollContent: {
     flexGrow: 1,

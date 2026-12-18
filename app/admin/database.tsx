@@ -9,11 +9,11 @@ import {
   ScrollView,
   ActivityIndicator,
   RefreshControl,
-  StatusBar,
   Platform,
   Modal,
   Image,
 } from "react-native";
+import { StatusBar } from "expo-status-bar";
 
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -54,26 +54,60 @@ export default function DatabaseManagement() {
 
   // LOAD DATABASE
 
-  const loadDatabase = useCallback(async (refresh = false, tab: TabType = activeTab) => {
+ 
+  // LOAD ALL DATABASE COLLECTIONS IN PARALLEL
+
+  const loadDatabase = useCallback(async (refresh = false) => {
     try {
-      if (refresh) setRefreshing(true);
-      else setLoading(true);
+      if (refresh) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+      }
+
       setError("");
 
-      // Load only the selected collection. Other tabs are fetched on demand.
-      if (!refresh && loadedTabs[tab]) return;
+      const results = await Promise.allSettled([
+        apiRequest("/admin/users"),
+        apiRequest("/admin/venues?status=all"),
+        apiRequest("/admin/bookings"),
+      ]);
 
-      if (tab === "users") {
-        const data = await apiRequest("/admin/users");
-        setUsers(getArray(data, "users"));
-      } else if (tab === "venues") {
-        const data = await apiRequest("/admin/venues?status=all");
-        setVenues(getArray(data, "venues"));
+      const failures: string[] = [];
+
+      // USERS
+      if (results[0].status === "fulfilled") {
+        setUsers(getArray(results[0].value, "users"));
+        setLoadedTabs((prev) => ({ ...prev, users: true }));
       } else {
-        const data = await apiRequest("/admin/bookings");
-        setBookings(getArray(data, "bookings"));
+        failures.push("Users");
+        console.warn("Users API error:", results[0].reason);
       }
-      setLoadedTabs((previous) => ({ ...previous, [tab]: true }));
+
+      // VENUES
+      if (results[1].status === "fulfilled") {
+        setVenues(getArray(results[1].value, "venues"));
+        setLoadedTabs((prev) => ({ ...prev, venues: true }));
+      } else {
+        failures.push("Venues");
+        console.warn("Venues API error:", results[1].reason);
+      }
+
+      // BOOKINGS
+      if (results[2].status === "fulfilled") {
+        setBookings(getArray(results[2].value, "bookings"));
+        setLoadedTabs((prev) => ({ ...prev, bookings: true }));
+      } else {
+        failures.push("Bookings");
+        console.warn("Bookings API error:", results[2].reason);
+      }
+
+      if (failures.length === 3) {
+        setError("Unable to load Users, Venues and Bookings. Please try again.");
+      } else if (failures.length > 0) {
+        console.warn("Some collections failed to load:", failures);
+      }
+
     } catch (err: any) {
       console.warn("Database error:", err?.message || err);
       setError(err?.message || "Database load nahi ho paya.");
@@ -81,11 +115,13 @@ export default function DatabaseManagement() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [activeTab, loadedTabs]);
+  }, []);
 
+  // FETCH ALL DATA WHEN SCREEN OPENS
   useEffect(() => {
-    loadDatabase(false, activeTab);
-  }, [activeTab]);
+    loadDatabase();
+  }, [loadDatabase]);
+
 
   // MODALS
 
@@ -1312,7 +1348,7 @@ export default function DatabaseManagement() {
 
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="light-content" backgroundColor="#102A43" />
+      <StatusBar style="light" />
 
       <View style={styles.header}>
         <TouchableOpacity
@@ -1566,10 +1602,7 @@ const styles = StyleSheet.create({
 
   header: {
     backgroundColor: "#102A43",
-    paddingTop:
-      Platform.OS === "android"
-        ? StatusBar.currentHeight || 10
-        : 48,
+   paddingTop: Platform.OS === "android" ? 10 : 48,
     paddingBottom: 20,
     paddingHorizontal: 18,
     flexDirection: "row",

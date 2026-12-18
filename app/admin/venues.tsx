@@ -13,9 +13,8 @@ import {
   Platform,
   Image,
   Modal,
-  StatusBar,
 } from "react-native";
-
+import { StatusBar } from "expo-status-bar";
 import { Ionicons } from "@expo/vector-icons";
 import { apiRequest } from "../../lib/api";
 
@@ -62,11 +61,7 @@ export default function AdminVenues() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [processingId, setProcessingId] = useState<string | null>(null);
-
-  // FULL SCREEN IMAGE PREVIEW
   const [previewImage, setPreviewImage] = useState<string | null>(null);
-  const requestId = React.useRef(0);
-  const filterCache = React.useRef<Partial<Record<FilterType, Venue[]>>>({});
 
   // IMAGE URL HELPER
 
@@ -89,48 +84,61 @@ export default function AdminVenues() {
       .filter((url) => /^https?:\/\//i.test(url));
   };
 
-  // LOAD VENUES
+  // LOAD ALL VENUES IN ONE API REQUEST
 
-  const loadVenues = useCallback(async (silent = false, force = false) => {
-    const currentRequest = ++requestId.current;
+  const loadVenues = useCallback(async (silent = false) => {
     try {
-      if (!force && filterCache.current[filter]) {
-        setVenues(filterCache.current[filter] || []);
-        setLoading(false);
-        if (silent) setRefreshing(false);
-        return;
+      if (!silent) {
+        setLoading(true);
       }
-      if (!silent) setLoading(true);
 
-      const result = await apiRequest(`/admin/venues?status=${filter}`, { method: "GET" });
+      const result = await apiRequest(
+        "/admin/venues?status=all",
+        { method: "GET" }
+      );
+
       const list: Venue[] = Array.isArray(result)
         ? result
-        : Array.isArray(result?.venues) ? result.venues : [];
+        : Array.isArray(result?.venues)
+          ? result.venues
+          : [];
 
-      if (currentRequest !== requestId.current) return;
-      filterCache.current[filter] = list;
       setVenues(list);
     } catch (error: any) {
-      if (currentRequest === requestId.current) {
-        console.warn("LOAD VENUES ERROR:", error?.message || error);
-        Alert.alert("Error", error?.message || "Unable to load venues");
-      }
+      console.warn(
+        "LOAD VENUES ERROR:",
+        error?.message || error
+      );
+
+      Alert.alert(
+        "Error",
+        error?.message || "Unable to load venues"
+      );
     } finally {
-      if (currentRequest === requestId.current) {
-        setLoading(false);
-        setRefreshing(false);
-      }
+      setLoading(false);
+      setRefreshing(false);
     }
-  }, [filter]);
+  }, []);
+
+  // FETCH ALL VENUES WHEN SCREEN OPENS
 
   useEffect(() => {
     loadVenues();
   }, [loadVenues]);
 
+  // REFRESH
+
   const onRefresh = () => {
     setRefreshing(true);
-    loadVenues(true, true);
+    loadVenues(true);
   };
+
+  // FILTER DATA LOCALLY - NO API REQUEST
+
+  const filteredVenues = venues.filter((venue) => {
+    if (filter === "all") return true;
+    return venue.status === filter;
+  });
 
   // APPROVE / REJECT
 
@@ -168,8 +176,8 @@ export default function AdminVenues() {
           : "Venue rejected successfully."
       );
 
-      filterCache.current = {};
-      await loadVenues(true, true);
+      // Refresh complete venue list
+      await loadVenues(true);
     } catch (error: any) {
       console.log("REVIEW ERROR:", error);
 
@@ -178,8 +186,8 @@ export default function AdminVenues() {
         error?.message || "Unable to update venue status"
       );
 
-      filterCache.current = {};
-      await loadVenues(true, true);
+      // Refresh list to keep data in sync
+      await loadVenues(true);
     } finally {
       setProcessingId(null);
     }
@@ -519,10 +527,7 @@ export default function AdminVenues() {
 
   return (
     <View style={styles.container}>
-      <StatusBar
-        backgroundColor={COLORS.navy}
-        barStyle="light-content"
-      />
+      <StatusBar style="light" />
 
       <View style={styles.header}>
         <View>
@@ -582,35 +587,72 @@ export default function AdminVenues() {
       </View>
 
       {/* VIRTUALIZED VENUE LIST */}
+
       <FlatList
         style={styles.scroll}
         contentContainerStyle={styles.listContent}
-        data={loading ? [] : venues}
+        data={loading ? [] : filteredVenues}
         keyExtractor={(item) => item._id}
         renderItem={({ item }) => renderVenue(item)}
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.teal]} />
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            colors={[COLORS.teal]}
+          />
         }
         ListHeaderComponent={
-          !loading && venues.length > 0 ? (
-            <Text style={styles.resultCount}>{venues.length} venue{venues.length !== 1 ? "s" : ""} found</Text>
-          ) : null
+          !loading && filteredVenues.length > 0 ? (
+            <View>
+              <Text style={styles.resultCount}>
+                {filteredVenues.length} venue
+                {filteredVenues.length !== 1 ? "s" : ""} found
+              </Text>
+            </View>
+          ) : undefined
         }
         ListEmptyComponent={
           loading ? (
             <View style={styles.center}>
-              <ActivityIndicator size="large" color={COLORS.teal} />
-              <Text style={styles.loadingText}>Loading venues...</Text>
+              <ActivityIndicator
+                size="large"
+                color={COLORS.teal}
+              />
+              <Text style={styles.loadingText}>
+                Loading venues...
+              </Text>
             </View>
           ) : (
             <View style={styles.emptyContainer}>
-              <View style={styles.emptyIcon}><Ionicons name="business-outline" size={38} color={COLORS.teal} /></View>
-              <Text style={styles.emptyTitle}>No Venues Found</Text>
-              <Text style={styles.emptyText}>There are no {filter === "all" ? "" : filter} venues to display.</Text>
-              <TouchableOpacity style={styles.emptyRefresh} onPress={onRefresh}>
-                <Ionicons name="refresh" size={17} color={COLORS.white} />
-                <Text style={styles.emptyRefreshText}>Refresh</Text>
+              <View style={styles.emptyIcon}>
+                <Ionicons
+                  name="business-outline"
+                  size={38}
+                  color={COLORS.teal}
+                />
+              </View>
+
+              <Text style={styles.emptyTitle}>
+                No Venues Found
+              </Text>
+
+              <Text style={styles.emptyText}>
+                There are no {filter === "all" ? "" : filter} venues to display.
+              </Text>
+
+              <TouchableOpacity
+                style={styles.emptyRefresh}
+                onPress={onRefresh}
+              >
+                <Ionicons
+                  name="refresh"
+                  size={17}
+                  color={COLORS.white}
+                />
+                <Text style={styles.emptyRefreshText}>
+                  Refresh
+                </Text>
               </TouchableOpacity>
             </View>
           )
@@ -814,8 +856,6 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
 
-  // IMAGE GALLERY
-
   imageSection: {
     marginTop: 15,
     padding: 11,
@@ -914,8 +954,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginTop: 8,
   },
-
-  // FULL SCREEN PREVIEW
 
   previewOverlay: {
     flex: 1,

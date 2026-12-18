@@ -5,6 +5,7 @@ import {
   Easing,
   StyleSheet,
   Platform,
+  type ColorValue,
 } from "react-native";
 
 import { Tabs } from "expo-router";
@@ -14,7 +15,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 type TabIconProps = {
   name: keyof typeof Ionicons.glyphMap;
   focused: boolean;
-  color: string;
+  color?: ColorValue | null;
 };
 
 function AnimatedTabIcon({
@@ -86,7 +87,11 @@ function AnimatedTabIcon({
         },
       ]}
     >
-      <Ionicons name={name} size={25} color={color} />
+      <Ionicons
+        name={name}
+        size={25}
+        color={typeof color === "string" ? color : "#94A3B8"}
+      />
     </Animated.View>
   );
 }

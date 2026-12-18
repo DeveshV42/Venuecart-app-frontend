@@ -1,5 +1,5 @@
 
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 
 import {
   View,
@@ -9,12 +9,10 @@ import {
   ActivityIndicator,
   TouchableOpacity,
   RefreshControl,
-  StatusBar,
   Modal,
-  ScrollView,
   Alert,
 } from "react-native";
-
+import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -104,9 +102,11 @@ export default function BookingsScreen() {
     success: boolean;
   } | null>(null);
 
-  // OWNER MOBILE NUMBER
   const [ownerPhone, setOwnerPhone] = useState("");
   const [profileChecking, setProfileChecking] = useState(false);
+
+  // Prevent overlapping API requests
+  const isFetchingRef = useRef(false);
 
   const isOwner = user?.role === "owner";
   const isCustomer = user?.role === "customer";
@@ -132,18 +132,29 @@ export default function BookingsScreen() {
         return;
       }
 
+      // Avoid overlapping requests
+      if (isFetchingRef.current) return;
+
+      isFetchingRef.current = true;
+
       try {
         if (showLoader) {
           setLoading(true);
         }
 
-        // Fetch saved owner mobile number from database
         if (user.role === "owner") {
-          try {
-            setProfileChecking(true);
+          setProfileChecking(true);
 
-            const profileResponse: any =
-              await apiRequest("/profile");
+          // Fetch profile and bookings simultaneously
+          const [profileResult, bookingsResult] =
+            await Promise.allSettled([
+              apiRequest("/profile"),
+              apiRequest("/bookings/owner"),
+            ]);
+
+          // Update owner phone
+          if (profileResult.status === "fulfilled") {
+            const profileResponse: any = profileResult.value;
 
             const savedPhone =
               profileResponse?.profile?.phone || "";
@@ -151,82 +162,113 @@ export default function BookingsScreen() {
             setOwnerPhone(
               String(savedPhone).replace(/\D/g, "")
             );
-          } catch (profileError) {
+          } else {
             console.error(
               "OWNER PROFILE ERROR:",
-              profileError
+              profileResult.reason
             );
-
-            setOwnerPhone("");
-          } finally {
-            setProfileChecking(false);
           }
+
+          setProfileChecking(false);
+
+          // Handle booking response
+          if (bookingsResult.status === "rejected") {
+            throw bookingsResult.reason;
+          }
+
+          const response: any = bookingsResult.value;
+
+          const list = Array.isArray(response)
+            ? response
+            : Array.isArray(response?.bookings)
+            ? response.bookings
+            : Array.isArray(response?.data)
+            ? response.data
+            : [];
+
+          setBookings(list);
+
+          console.log("OWNER BOOKINGS:", list.length);
+
+        } else if (user.role === "customer") {
+          setOwnerPhone("");
+
+          const response: any = await apiRequest(
+            "/bookings/mine"
+          );
+
+          const list = Array.isArray(response)
+            ? response
+            : Array.isArray(response?.bookings)
+            ? response.bookings
+            : Array.isArray(response?.data)
+            ? response.data
+            : [];
+
+          setBookings(list);
+
+          console.log("CUSTOMER BOOKINGS:", list.length);
+
         } else {
+          setBookings([]);
           setOwnerPhone("");
         }
 
-        let endpoint = "";
-
-        if (user.role === "owner") {
-          endpoint = "/bookings/owner";
-        } else if (user.role === "customer") {
-          endpoint = "/bookings/mine";
-        } else {
-          setBookings([]);
-          return;
-        }
-
-        const response: any = await apiRequest(endpoint);
-
-        const list = Array.isArray(response)
-          ? response
-          : Array.isArray(response?.bookings)
-          ? response.bookings
-          : Array.isArray(response?.data)
-          ? response.data
-          : [];
-
-        setBookings(list);
-
-        console.log(
-          `${user.role.toUpperCase()} BOOKINGS:`,
-          list.length
-        );
       } catch (error: any) {
         console.error("BOOKINGS ERROR:", error);
 
-        setNotice({
-          title: "Bookings Error",
-          message:
-            error?.message || "Unable to load bookings.",
-          success: false,
-        });
+        // Do not show repeated error modals during background polling
+        if (showLoader) {
+          setNotice({
+            title: "Bookings Error",
+            message:
+              error?.message || "Unable to load bookings.",
+            success: false,
+          });
+        }
       } finally {
+        isFetchingRef.current = false;
         setLoading(false);
         setRefreshing(false);
+        setProfileChecking(false);
       }
     },
     [user]
   );
 
   // =====================================
-  // AUTO REFRESH ON SCREEN FOCUS
+  // AUTOMATIC REFRESH EVERY 5 SECONDS
   // =====================================
 
   useFocusEffect(
     useCallback(() => {
-      if (!sessionLoading) {
-        loadBookings(true);
-      }
+      if (sessionLoading) return;
+
+      // Fetch immediately when screen opens
+      loadBookings(true);
+
+      // Automatically fetch new bookings every 5 seconds
+      const interval = setInterval(() => {
+        if (!isFetchingRef.current) {
+          loadBookings(false);
+        }
+      }, 5000);
+
+      // Stop automatic refresh when leaving the screen
+      return () => {
+        clearInterval(interval);
+      };
     }, [loadBookings, sessionLoading])
   );
 
   // =====================================
-  // REFRESH
+  // MANUAL REFRESH
   // =====================================
 
   const onRefresh = () => {
-    if (refreshing || updatingId) return;
+    if (refreshing || updatingId || isFetchingRef.current) {
+      return;
+    }
 
     setRefreshing(true);
     loadBookings(false);
@@ -246,7 +288,6 @@ export default function BookingsScreen() {
       setUpdatingId(bookingId);
       setSelectedAction(null);
 
-      // Check mobile again before sending request
       if (isOwner && !hasValidOwnerPhone) {
         Alert.alert(
           "Mobile Number Required",
@@ -287,6 +328,7 @@ export default function BookingsScreen() {
       });
 
       await loadBookings(false);
+
     } catch (error: any) {
       console.error("BOOKING STATUS ERROR:", error);
 
@@ -311,7 +353,6 @@ export default function BookingsScreen() {
   ) => {
     if (updatingId) return;
 
-    // Check saved mobile number when owner clicks
     if (isOwner && !hasValidOwnerPhone) {
       Alert.alert(
         "Mobile Number Required",
@@ -720,8 +761,6 @@ export default function BookingsScreen() {
           </View>
         )}
 
-        {/* ACCEPT / REJECT BUTTONS ALWAYS VISIBLE */}
-
         {isOwner && isPending && (
           <View style={styles.actionRow}>
             <TouchableOpacity
@@ -853,10 +892,7 @@ export default function BookingsScreen() {
   if (isAdmin) {
     return (
       <SafeAreaView style={styles.container}>
-        <StatusBar
-          barStyle="light-content"
-          backgroundColor={C.navy}
-        />
+        <StatusBar style="light" />
 
         <View style={styles.header}>
           <View>
@@ -908,10 +944,7 @@ export default function BookingsScreen() {
       style={styles.container}
       edges={["top", "left", "right"]}
     >
-      <StatusBar
-        barStyle="light-content"
-        backgroundColor={C.navy}
-      />
+      <StatusBar style="light" />
 
       <View style={styles.header}>
         <View>
@@ -1765,8 +1798,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "700",
   },
-
-  // MODALS
 
   modalOverlay: {
     flex: 1,

@@ -703,10 +703,10 @@ const styles = StyleSheet.create({
     borderRadius: 24,
   },
 
-  heroShade: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: "rgba(23,13,42,0.66)",
-  },
+ heroShade: {
+  ...StyleSheet.absoluteFill,
+  backgroundColor: "rgba(23,13,42,0.66)",
+},
 
   heroTop: {
     flexDirection: "row",

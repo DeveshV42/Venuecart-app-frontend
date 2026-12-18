@@ -5,12 +5,12 @@ import {
   Text,
   StyleSheet,
   ScrollView,
-  StatusBar,
   TouchableOpacity,
   TextInput,
   ActivityIndicator,
   Alert,
 } from "react-native";
+import { StatusBar } from "expo-status-bar";
 
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router } from "expo-router";
@@ -148,11 +148,7 @@ export default function ProfileScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={["top"]}>
-      <StatusBar
-        barStyle="light-content"
-        backgroundColor={C.navy}
-      />
-
+      <StatusBar style="light" />
       <ScrollView
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
